@@ -11,23 +11,23 @@ that the native transport is actually active.
 - `x64` or `arm64`.
 - glibc or musl.
 - The root package must install one matching optional native package:
-  `ferrings-linux-x64-gnu`, `ferrings-linux-x64-musl`,
-  `ferrings-linux-arm64-gnu`, or `ferrings-linux-arm64-musl`.
+  `@avifen/ferrings-linux-x64-gnu`, `@avifen/ferrings-linux-x64-musl`,
+  `@avifen/ferrings-linux-arm64-gnu`, or `@avifen/ferrings-linux-arm64-musl`.
 
 ## Install Verification
 
 Run these on the target host after installation:
 
 ```bash
-npx ferrings --version
-node -e "console.log(require('ferrings').capabilities())"
-npx ferrings doctor --require-ready --json
-npx ferrings capabilities --json
+npx @avifen/ferrings --version
+node -e "console.log(require('@avifen/ferrings').capabilities())"
+npx @avifen/ferrings doctor --require-ready --json
+npx @avifen/ferrings capabilities --json
 ```
 
 A healthy normal deployment should show:
 
-- `ready: true` and `defaultReady: true` in `npx ferrings doctor --json`.
+- `ready: true` and `defaultReady: true` in `npx @avifen/ferrings doctor --json`.
 - `backend: "io_uring"` in server info.
 - `ioUringAvailable: true`.
 - `acceptMulti: true` and `recvMulti: true` on recent kernels.
@@ -40,11 +40,11 @@ ZCRX is optional for the normal transport. `doctor` reports ZCRX blockers under
 If loading fails, reinstall with optional dependencies enabled and check that
 the matching native package exists under `node_modules/`.
 
-`npx ferrings --version` and `npx ferrings --help` do not require the native
-binding to load. If optional native dependencies are missing,
-`npx ferrings doctor --json` returns a structured `nativeLoadError` report with
-`verdict: "native-load-blocked"` and a `loadErrors` array with the attempted
-NAPI loader paths/packages, so install diagnostics can still run.
+`npx @avifen/ferrings --version` and `npx @avifen/ferrings --help` do not
+require the native binding to load. If optional native dependencies are missing,
+`npx @avifen/ferrings doctor --json` returns a structured `nativeLoadError`
+report with `verdict: "native-load-blocked"` and a `loadErrors` array with the
+attempted NAPI loader paths/packages, so install diagnostics can still run.
 
 ## Runtime Counters
 
@@ -78,7 +78,7 @@ checking `RLIMIT_MEMLOCK`, process memory, and workload shape.
 Start with the normal multishot/provided-buffer path:
 
 ```js
-const { createTcpServer } = require('ferrings');
+const { createTcpServer } = require('@avifen/ferrings');
 
 const server = createTcpServer(
   {
@@ -110,7 +110,7 @@ For encrypted clients, use the optional TLS facade. TLS is handled by Node's
 
 ```js
 const fs = require('node:fs');
-const { createTlsServer } = require('ferrings');
+const { createTlsServer } = require('@avifen/ferrings');
 
 const server = createTlsServer(
   {
@@ -184,7 +184,7 @@ Validation command:
 
 ```bash
 node bin/ferrings.js zcrx-probe --interface eth0 --rx-queue 0 --active --json
-npx ferrings doctor --interface eth0 --rx-queue 0 --active --require-zcrx --require-ready --json
+npx @avifen/ferrings doctor --interface eth0 --rx-queue 0 --active --require-zcrx --require-ready --json
 ZCRX_INTERFACE=eth0 ZCRX_CONNECT_HOST=<nic-routed-host> npm run test:zcrx
 ```
 
@@ -255,8 +255,12 @@ Npm versions are immutable, so rollback is an application-level dependency
 change:
 
 ```bash
-npm install ferrings@<previous-version>
+npm install @avifen/ferrings@<previous-version>
 ```
+
+Versions up to 0.2.49 were published as `ferrings`. To go back to one of
+those, install `ferrings@<previous-version>` and use that name in `require` or
+`import`.
 
 Verify that the matching native optional package version is installed with the
 root package. For production services, pin exact versions in lockfiles and roll

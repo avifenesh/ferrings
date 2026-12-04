@@ -1,5 +1,5 @@
 {
-  "name": "ferrings-linux-arm64-musl",
+  "name": "@avifen/ferrings-linux-arm64-musl",
   "version": "0.2.49",
   "description": "Native ferrings binding for linux-arm64-musl",
   "main": "ferrings.linux-arm64-musl.node",

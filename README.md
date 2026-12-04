@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/avifenesh/ferrings/actions/workflows/ci.yml/badge.svg)](https://github.com/avifenesh/ferrings/actions/workflows/ci.yml)
 [![Release](https://github.com/avifenesh/ferrings/actions/workflows/release.yml/badge.svg)](https://github.com/avifenesh/ferrings/actions/workflows/release.yml)
-[![npm](https://img.shields.io/npm/v/ferrings)](https://www.npmjs.com/package/ferrings)
+[![npm](https://img.shields.io/npm/v/@avifen/ferrings)](https://www.npmjs.com/package/@avifen/ferrings)
 ![Node.js 22/24/26](https://img.shields.io/badge/node-22%20%7C%2024%20%7C%2026-339933)
 ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
 
@@ -63,15 +63,17 @@ Watch throughput, server syscalls per completed connection, and tail latency tog
 ## Installation
 
 ```bash
-npm install ferrings
+npm install @avifen/ferrings
 ```
+
+From the next npm release the package is `@avifen/ferrings`, with native packages under `@avifen/ferrings-linux-*`. The unscoped `ferrings` packages stay at 0.2.49, their last published version. The `ferrings` command name is unchanged.
 
 CommonJS and ESM named imports are both supported:
 
 ```js
-const { createTcpServer } = require('ferrings');
+const { createTcpServer } = require('@avifen/ferrings');
 // or
-import { createTcpServer } from 'ferrings';
+import { createTcpServer } from '@avifen/ferrings';
 ```
 
 ## Quick Start
@@ -82,7 +84,7 @@ Create `quickstart.js`:
 'use strict';
 
 const net = require('node:net');
-const { createTcpServer } = require('ferrings');
+const { createTcpServer } = require('@avifen/ferrings');
 
 const server = createTcpServer(
   {
@@ -138,10 +140,10 @@ For local development, the repository pins Node 26 through `.nvmrc` and `.node-v
 
 The root package installs the matching optional native package for the current Linux target:
 
-- `ferrings-linux-x64-gnu`
-- `ferrings-linux-x64-musl`
-- `ferrings-linux-arm64-gnu`
-- `ferrings-linux-arm64-musl`
+- `@avifen/ferrings-linux-x64-gnu`
+- `@avifen/ferrings-linux-x64-musl`
+- `@avifen/ferrings-linux-arm64-gnu`
+- `@avifen/ferrings-linux-arm64-musl`
 
 The root package ships JavaScript, TypeScript declarations, docs, examples, and benchmarks. Native binaries live in the platform packages above, so the loader path is the same on every supported target.
 
@@ -167,7 +169,7 @@ ZCRX is not required to use ferrings. It is an implemented receive path for capa
 ### Node-Style TCP
 
 ```js
-const { createTcpServer } = require('ferrings');
+const { createTcpServer } = require('@avifen/ferrings');
 
 const server = createTcpServer((connection) => {
   connection.on('data', (data) => connection.end(data));
@@ -184,7 +186,7 @@ Use this for the most familiar server shape. The facade exposes `connection`, `d
 
 ```js
 const fs = require('node:fs');
-const { createTlsServer } = require('ferrings');
+const { createTlsServer } = require('@avifen/ferrings');
 
 const server = createTlsServer(
   {
@@ -214,7 +216,7 @@ Use this when careful clients need encrypted TCP. TLS is handled by Node's matur
 ### Raw TCP Events
 
 ```js
-const { UringTcpServer } = require('ferrings');
+const { UringTcpServer } = require('@avifen/ferrings');
 
 const server = new UringTcpServer({
   host: '127.0.0.1',
@@ -237,7 +239,7 @@ Use this when direct event objects and explicit connection IDs fit your service 
 ### Batched TCP Events And Sends
 
 ```js
-const { UringTcpServer } = require('ferrings');
+const { UringTcpServer } = require('@avifen/ferrings');
 
 const server = new UringTcpServer({ host: '127.0.0.1', port: 0 });
 
@@ -261,7 +263,7 @@ Use this for hot paths where native event batching is worth a less Node-like sha
 ### Fixed-Response HTTP
 
 ```js
-const { UringHttpServer } = require('ferrings');
+const { UringHttpServer } = require('@avifen/ferrings');
 
 const server = new UringHttpServer({
   host: '127.0.0.1',
@@ -279,7 +281,7 @@ console.log(`http://${info.host}:${info.port}`);
 ### Native TCP Echo
 
 ```js
-const { UringTcpEchoServer } = require('ferrings');
+const { UringTcpEchoServer } = require('@avifen/ferrings');
 
 const server = new UringTcpEchoServer({
   host: '127.0.0.1',
@@ -346,7 +348,7 @@ values backed by 64-bit native atomics and clamp only at
 ## Capabilities And Doctor
 
 ```js
-const { capabilities, zcrxProbe } = require('ferrings');
+const { capabilities, zcrxProbe } = require('@avifen/ferrings');
 
 console.log(capabilities());
 console.log(zcrxProbe({
@@ -359,12 +361,12 @@ console.log(zcrxProbe({
 The installed CLI exposes the same checks:
 
 ```bash
-npx ferrings --version
-npx ferrings capabilities --json
-npx ferrings doctor --require-ready --json
-npx ferrings doctor --interface eth0 --rx-queue 0 --active --json
-npx ferrings doctor --interface eth0 --rx-queue 0 --active --require-zcrx --require-ready --json
-npx ferrings zcrx-probe --interface eth0 --rx-queue 0 --active --json
+npx @avifen/ferrings --version
+npx @avifen/ferrings capabilities --json
+npx @avifen/ferrings doctor --require-ready --json
+npx @avifen/ferrings doctor --interface eth0 --rx-queue 0 --active --json
+npx @avifen/ferrings doctor --interface eth0 --rx-queue 0 --active --require-zcrx --require-ready --json
+npx @avifen/ferrings zcrx-probe --interface eth0 --rx-queue 0 --active --json
 ```
 
 `capabilities()` reports kernel and `io_uring` fast-path availability, including multishot accept/recv, provided buffer rings, recv-bundle, zero-copy send, registered-buffer send, ZCRX opcode support, CQE32 ring setup, and fast poll.
@@ -414,11 +416,11 @@ Set `REPORT_PATH=artifacts/<name>.json` to keep machine-readable reports. Useful
 
 Published packages:
 
-- [`ferrings`](https://www.npmjs.com/package/ferrings)
-- [`ferrings-linux-x64-gnu`](https://www.npmjs.com/package/ferrings-linux-x64-gnu)
-- [`ferrings-linux-x64-musl`](https://www.npmjs.com/package/ferrings-linux-x64-musl)
-- [`ferrings-linux-arm64-gnu`](https://www.npmjs.com/package/ferrings-linux-arm64-gnu)
-- [`ferrings-linux-arm64-musl`](https://www.npmjs.com/package/ferrings-linux-arm64-musl)
+- [`@avifen/ferrings`](https://www.npmjs.com/package/@avifen/ferrings)
+- [`@avifen/ferrings-linux-x64-gnu`](https://www.npmjs.com/package/@avifen/ferrings-linux-x64-gnu)
+- [`@avifen/ferrings-linux-x64-musl`](https://www.npmjs.com/package/@avifen/ferrings-linux-x64-musl)
+- [`@avifen/ferrings-linux-arm64-gnu`](https://www.npmjs.com/package/@avifen/ferrings-linux-arm64-gnu)
+- [`@avifen/ferrings-linux-arm64-musl`](https://www.npmjs.com/package/@avifen/ferrings-linux-arm64-musl)
 
 Source development:
 
@@ -431,7 +433,7 @@ npm test
 
 ## Project Health
 
-- npm package: [`ferrings`](https://www.npmjs.com/package/ferrings)
+- npm package: [`@avifen/ferrings`](https://www.npmjs.com/package/@avifen/ferrings)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Production runbook: [`docs/production.md`](docs/production.md)
 - Examples: [`examples/http-fixed.js`](examples/http-fixed.js), [`examples/tcp-echo.js`](examples/tcp-echo.js)
@@ -468,7 +470,7 @@ npm run check:registry-install -- --version "$(node -p "require('./package.json'
 
 The manual `ZCRX Hardware Certification` workflow runs the same hard gate on a self-hosted runner labeled `self-hosted`, `linux`, and `zcrx`. Dispatch it with the target interface, RX queue, and concrete routed connect host when you have a NIC/kernel setup that should certify the zero-copy receive path. It uploads the doctor and hardware-smoke JSON reports as run artifacts.
 
-For host-level deployment checks, use `npx ferrings doctor --require-ready --json` for the default transport and add `--require-zcrx` only on hosts where ZCRX receive is required.
+For host-level deployment checks, use `npx @avifen/ferrings doctor --require-ready --json` for the default transport and add `--require-zcrx` only on hosts where ZCRX receive is required.
 
 Tag pushes that match the package version build all native artifacts, run package checks, publish to npm with the repository `NPM_TOKEN` secret, verify the published root package, native packages, integrity metadata, provenance attestations, registry signatures, and dist-tag from the npm registry, and then create or update the GitHub release. Manual `workflow_dispatch` runs can also publish when `publish=true`.
 

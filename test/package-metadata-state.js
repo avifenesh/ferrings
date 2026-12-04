@@ -113,11 +113,11 @@ try {
 
 try {
   const lockJson = JSON.parse(originalLock);
-  delete lockJson.packages['node_modules/ferrings-linux-x64-gnu'];
+  delete lockJson.packages['node_modules/@avifen/ferrings-linux-x64-gnu'];
   fs.writeFileSync(lockPath, `${JSON.stringify(lockJson, null, 2)}\n`);
   const stale = runMetadataCheck();
   assert.notEqual(stale.status, 0, 'metadata check should fail when optional native lock entry is missing');
-  assert.match(stale.stderr, /package-lock must include optional native package ferrings-linux-x64-gnu/);
+  assert.match(stale.stderr, /package-lock must include optional native package @avifen\/ferrings-linux-x64-gnu/);
 } finally {
   fs.writeFileSync(lockPath, originalLock);
 }

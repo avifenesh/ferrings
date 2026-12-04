@@ -85,12 +85,12 @@ try {
   assert.equal(published.report.state, 'published');
 
   const partial = runState({
-    FERRINGS_TEST_EXISTING_PACKAGES: 'ferrings-linux-x64-gnu'
+    FERRINGS_TEST_EXISTING_PACKAGES: '@avifen/ferrings-linux-x64-gnu'
   });
   assert.equal(partial.status, 0, partial.stderr);
   assert.equal(partial.report.state, 'partial');
-  assert.match(partial.report.errors.join('\n'), /ferrings-linux-x64-gnu@.*already exists/);
-  assert.match(partial.report.errors.join('\n'), /ferrings@.*not published/);
+  assert.match(partial.report.errors.join('\n'), /@avifen\/ferrings-linux-x64-gnu@.*already exists/);
+  assert.match(partial.report.errors.join('\n'), /@avifen\/ferrings@.*not published/);
 
   const conflict = runState({
     FERRINGS_TEST_EXISTING_PACKAGES: packageNames().join(',')

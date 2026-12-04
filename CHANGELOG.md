@@ -8,6 +8,10 @@ may adjust APIs, defaults, or packaging.
 
 ## Unreleased
 
+- Moved the npm packages to the `@avifen` scope, starting with the next npm
+  release: the root package is `@avifen/ferrings` and the native packages are
+  `@avifen/ferrings-linux-<arch>-<libc>`. The installed `ferrings` command is
+  unchanged. The unscoped `ferrings` packages stay at 0.2.49.
 - Updated N-API build dependencies and switched the connection counter to
   `AtomicU64::try_update` so current stable Rust passes the strict Clippy gate.
 - Moved the type smoke test to TypeScript 7.0, the native compiler. CI installs

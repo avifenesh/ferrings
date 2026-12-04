@@ -631,7 +631,7 @@ function nativeLoadBlocker(error) {
 }
 
 function nativeLoadNextCommand() {
-  return 'reinstall with optional dependencies enabled, for example npm install ferrings --include=optional';
+  return 'reinstall with optional dependencies enabled, for example npm install @avifen/ferrings --include=optional';
 }
 
 function nativeLoadErrorForReport(error) {

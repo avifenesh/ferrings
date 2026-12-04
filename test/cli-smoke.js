@@ -23,14 +23,14 @@ function run(args, expectedStatus = 0) {
 }
 
 const caps = JSON.parse(run(['capabilities', '--json']).stdout);
-assert.equal(caps.package, 'ferrings');
+assert.equal(caps.package, '@avifen/ferrings');
 assert.equal(caps.mode, 'capabilities');
 assert.equal(typeof caps.capabilities.ioUringAvailable, 'boolean');
 assert.equal(typeof caps.capabilities.recvZc, 'boolean');
 assert.equal(Array.isArray(caps.capabilities.zcrxKernelSecurityWarnings), true);
 
 const doctor = JSON.parse(run(['doctor', '--json']).stdout);
-assert.equal(doctor.package, 'ferrings');
+assert.equal(doctor.package, '@avifen/ferrings');
 assert.equal(doctor.mode, 'doctor');
 assert.equal(typeof doctor.ready, 'boolean');
 assert.equal(typeof doctor.defaultReady, 'boolean');
@@ -55,7 +55,7 @@ assert.equal(doctorLoopback.blockers.some((blocker) => /loopback/i.test(blocker)
 assert.ok(doctorLoopback.optionalBlockers.some((blocker) => /loopback/i.test(blocker)));
 
 const loopback = JSON.parse(run(['zcrx-probe', '--interface', 'lo', '--json']).stdout);
-assert.equal(loopback.package, 'ferrings');
+assert.equal(loopback.package, '@avifen/ferrings');
 assert.equal(loopback.mode, 'zcrx-probe');
 assert.equal(loopback.probe.interfaceName, 'lo');
 assert.equal(loopback.probe.ready, false);
@@ -128,7 +128,7 @@ const hexProbeQueue = run(['zcrx-probe', '--rx-queue', '0x10'], 64);
 assert.match(hexProbeQueue.stderr, /--rx-queue must be an integer between 0 and 4294967295/);
 
 const compactFalse = JSON.parse(run(['capabilities', '--json', '--compact=false']).stdout);
-assert.equal(compactFalse.package, 'ferrings');
+assert.equal(compactFalse.package, '@avifen/ferrings');
 
 const badBoolean = run(['capabilities', '--json=yes'], 64);
 assert.match(badBoolean.stderr, /--json must be true or false/);

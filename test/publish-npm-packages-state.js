@@ -112,11 +112,11 @@ try {
   assert.deepEqual(
     dryRunPublishes.map((entry) => entry.name),
     [
-      'ferrings-linux-arm64-gnu',
-      'ferrings-linux-arm64-musl',
-      'ferrings-linux-x64-gnu',
-      'ferrings-linux-x64-musl',
-      'ferrings'
+      '@avifen/ferrings-linux-arm64-gnu',
+      '@avifen/ferrings-linux-arm64-musl',
+      '@avifen/ferrings-linux-x64-gnu',
+      '@avifen/ferrings-linux-x64-musl',
+      '@avifen/ferrings'
     ]
   );
   assert.equal(dryRun.records.some((entry) => entry.kind === 'view'), false);
@@ -131,12 +131,12 @@ try {
   );
 
   const skipExisting = runPublisher([], {
-    FERRINGS_TEST_EXISTING_PACKAGES: 'ferrings-linux-arm64-gnu'
+    FERRINGS_TEST_EXISTING_PACKAGES: '@avifen/ferrings-linux-arm64-gnu'
   });
   assert.equal(skipExisting.status, 0, skipExisting.stderr);
   assert.equal(
     skipExisting.records.some(
-      (entry) => entry.kind === 'publish' && entry.name === 'ferrings-linux-arm64-gnu'
+      (entry) => entry.kind === 'publish' && entry.name === '@avifen/ferrings-linux-arm64-gnu'
     ),
     false,
     'publisher must skip native packages that already exist'
@@ -148,9 +148,9 @@ try {
   );
 
   const visibleAfterFailure = runPublisher([], {
-    FERRINGS_TEST_FAIL_PACKAGE: 'ferrings-linux-arm64-gnu',
+    FERRINGS_TEST_FAIL_PACKAGE: '@avifen/ferrings-linux-arm64-gnu',
     FERRINGS_TEST_FAIL_MODE: 'plain',
-    FERRINGS_TEST_VISIBLE_AFTER_FAILURE: 'ferrings-linux-arm64-gnu'
+    FERRINGS_TEST_VISIBLE_AFTER_FAILURE: '@avifen/ferrings-linux-arm64-gnu'
   });
   assert.equal(visibleAfterFailure.status, 0, visibleAfterFailure.stderr);
   assert.match(
@@ -160,7 +160,7 @@ try {
   );
 
   const tlogFailure = runPublisher([], {
-    FERRINGS_TEST_FAIL_PACKAGE: 'ferrings-linux-arm64-gnu',
+    FERRINGS_TEST_FAIL_PACKAGE: '@avifen/ferrings-linux-arm64-gnu',
     FERRINGS_TEST_FAIL_MODE: 'tlog'
   });
   assert.notEqual(tlogFailure.status, 0, 'tlog conflict should fail when the package is not visible');
@@ -171,19 +171,19 @@ try {
   );
 
   const viewFailure = runPublisher([], {
-    FERRINGS_TEST_VIEW_ERROR_PACKAGES: 'ferrings-linux-arm64-gnu'
+    FERRINGS_TEST_VIEW_ERROR_PACKAGES: '@avifen/ferrings-linux-arm64-gnu'
   });
   assert.notEqual(viewFailure.status, 0, 'npm view failures other than 404 should stop publishing');
-  assert.match(viewFailure.stderr, /could not check ferrings-linux-arm64-gnu@.*E500/s);
+  assert.match(viewFailure.stderr, /could not check @avifen\/ferrings-linux-arm64-gnu@.*E500/s);
 
   const retryable = runPublisher(['--retries', '2', '--retry-delay-ms', '1'], {
-    FERRINGS_TEST_FAIL_PACKAGE: 'ferrings-linux-arm64-gnu',
+    FERRINGS_TEST_FAIL_PACKAGE: '@avifen/ferrings-linux-arm64-gnu',
     FERRINGS_TEST_FAIL_MODE: 'retryable'
   });
   assert.equal(retryable.status, 0, retryable.stderr);
   assert.equal(
     retryable.records.filter(
-      (entry) => entry.kind === 'publish' && entry.name === 'ferrings-linux-arm64-gnu'
+      (entry) => entry.kind === 'publish' && entry.name === '@avifen/ferrings-linux-arm64-gnu'
     ).length,
     2,
     'retryable publish failures should be retried'

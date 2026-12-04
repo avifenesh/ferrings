@@ -27,28 +27,28 @@ fs.writeFileSync(
 
     const targets = [
       {
-        package: 'ferrings-linux-x64-gnu',
+        package: '@avifen/ferrings-linux-x64-gnu',
         platform: 'linux-x64-gnu',
         main: 'ferrings.linux-x64-gnu.node',
         cpu: ['x64'],
         libc: ['glibc']
       },
       {
-        package: 'ferrings-linux-x64-musl',
+        package: '@avifen/ferrings-linux-x64-musl',
         platform: 'linux-x64-musl',
         main: 'ferrings.linux-x64-musl.node',
         cpu: ['x64'],
         libc: ['musl']
       },
       {
-        package: 'ferrings-linux-arm64-gnu',
+        package: '@avifen/ferrings-linux-arm64-gnu',
         platform: 'linux-arm64-gnu',
         main: 'ferrings.linux-arm64-gnu.node',
         cpu: ['arm64'],
         libc: ['glibc']
       },
       {
-        package: 'ferrings-linux-arm64-musl',
+        package: '@avifen/ferrings-linux-arm64-musl',
         platform: 'linux-arm64-musl',
         main: 'ferrings.linux-arm64-musl.node',
         cpu: ['arm64'],
@@ -72,7 +72,9 @@ fs.writeFileSync(
         return done(0, JSON.stringify({ latest: rootPackage.version }) + '\\n');
       }
 
-      const [name] = String(args[0]).split('@').filter(Boolean);
+      const spec = String(args[0]);
+      const versionAt = spec.lastIndexOf('@');
+      const name = versionAt > 0 ? spec.slice(0, versionAt) : spec;
       if (name === rootPackage.name) {
         return done(0, JSON.stringify(rootMetadata()) + '\\n');
       }
@@ -90,8 +92,7 @@ fs.writeFileSync(
       if (!spec.startsWith('https://registry.npmjs.org/')) {
         return done(1, '', 'name-based npm pack should not be used for published tarball verification\\n');
       }
-      const filename = spec.split('/').pop() || '';
-      const name = filename.replace(/-\\d+\\.\\d+\\.\\d+.*$/, '');
+      const name = spec.slice('https://registry.npmjs.org/'.length).split('/-/')[0];
       if (name === rootPackage.name) {
         return done(0, JSON.stringify([rootPack()]) + '\\n');
       }
@@ -152,7 +153,7 @@ fs.writeFileSync(
     function dist(packageName) {
       return {
         integrity: 'sha512-test',
-        tarball: 'https://registry.npmjs.org/' + packageName + '/-/' + packageName + '-' + rootPackage.version + '.tgz',
+        tarball: 'https://registry.npmjs.org/' + packageName + '/-/' + packageName.split('/').pop() + '-' + rootPackage.version + '.tgz',
         attestations: {
           url: 'https://registry.npmjs.org/-/npm/v1/attestations/ferrings',
           provenance: { predicateType: 'https://slsa.dev/provenance/v1' }
@@ -208,7 +209,7 @@ fs.writeFileSync(
 
     function nativePack(target) {
       const files = ['package.json', 'LICENSE-APACHE', 'LICENSE-MIT'];
-      if (!(missingNative && target.package === 'ferrings-linux-arm64-musl')) {
+      if (!(missingNative && target.package === '@avifen/ferrings-linux-arm64-musl')) {
         files.push(target.main);
       }
       return {
@@ -240,11 +241,11 @@ try {
   assert.equal(okReport.ok, true);
   assert.equal(okReport.verifyTarballs, true);
   assert.deepEqual(okReport.verifiedTarballs.sort(), [
-    'ferrings',
-    'ferrings-linux-arm64-gnu',
-    'ferrings-linux-arm64-musl',
-    'ferrings-linux-x64-gnu',
-    'ferrings-linux-x64-musl'
+    '@avifen/ferrings',
+    '@avifen/ferrings-linux-arm64-gnu',
+    '@avifen/ferrings-linux-arm64-musl',
+    '@avifen/ferrings-linux-x64-gnu',
+    '@avifen/ferrings-linux-x64-musl'
   ]);
 
   const rootNative = runScenario({ rootNative: true });
@@ -253,7 +254,7 @@ try {
   assert.equal(rootNativeReport.ok, false);
   assert.match(
     rootNativeReport.errors.join('\n'),
-    /ferrings tarball unexpectedly includes native binary ferrings\.linux-x64-gnu\.node/
+    /@avifen\/ferrings tarball unexpectedly includes native binary ferrings\.linux-x64-gnu\.node/
   );
 
   const missing = runScenario({ missingNative: true });
@@ -262,7 +263,7 @@ try {
   assert.equal(missingReport.ok, false);
   assert.match(
     missingReport.errors.join('\n'),
-    /ferrings-linux-arm64-musl tarball is missing ferrings\.linux-arm64-musl\.node/
+    /@avifen\/ferrings-linux-arm64-musl tarball is missing ferrings\.linux-arm64-musl\.node/
   );
 
   const missingExports = runScenario({ missingNativeExports: true });
@@ -271,7 +272,7 @@ try {
   assert.equal(missingExportsReport.ok, false);
   assert.match(
     missingExportsReport.errors.join('\n'),
-    /ferrings-linux-x64-gnu exports was undefined, expected/
+    /@avifen\/ferrings-linux-x64-gnu exports was undefined, expected/
   );
 
   console.log('published tarball state ok');

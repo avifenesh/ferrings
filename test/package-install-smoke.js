@@ -113,7 +113,7 @@ try {
     { cwd: appDir }
   );
 
-  const installedPackageDir = path.join(appDir, 'node_modules', 'ferrings');
+  const installedPackageDir = path.join(appDir, 'node_modules', '@avifen/ferrings');
   const installedPackageJson = JSON.parse(
     fs.readFileSync(path.join(installedPackageDir, 'package.json'), 'utf8')
   );
@@ -147,7 +147,7 @@ try {
       path.join(
         appDir,
         'node_modules',
-        'ferrings-linux-x64-gnu',
+        '@avifen/ferrings-linux-x64-gnu',
         'ferrings.linux-x64-gnu.node'
       )
     ),
@@ -163,7 +163,7 @@ try {
       path.join(
         appDir,
         'node_modules',
-        'ferrings-linux-x64-gnu',
+        '@avifen/ferrings-linux-x64-gnu',
         'ferrings.linux-x64-gnu.node'
       )
     ],
@@ -191,7 +191,7 @@ try {
         missingDoctor.nativeLoadError.loadErrors.some(
           (attempt) =>
             /Cannot find module/.test(attempt.message) &&
-            /ferrings-linux-x64-gnu|ferrings\.linux-x64-gnu\.node/.test(attempt.message)
+            /@avifen\/ferrings-linux-x64-gnu|ferrings\.linux-x64-gnu\.node/.test(attempt.message)
         ),
         'doctor nativeLoadError must include the missing platform binding attempt'
       );
@@ -212,7 +212,7 @@ try {
       const diagnosticScript = `
         const assert = require('node:assert/strict');
         try {
-          require('ferrings');
+          require('@avifen/ferrings');
           assert.fail('requiring ferrings should fail without embedded or optional native bindings');
         } catch (error) {
           assert.equal(error.name, 'FerringsNativeLoadError');
@@ -221,7 +221,7 @@ try {
           assert.equal(error.target.arch, process.arch);
           assert.equal(Array.isArray(error.nativePackages), true);
           assert.match(error.message, /ferrings could not load its native Linux binding/);
-          assert.match(error.message, /ferrings-linux-x64-gnu/);
+          assert.match(error.message, /@avifen\\/ferrings-linux-x64-gnu/);
           assert.match(error.message, /optional dependencies enabled/);
           assert.match(error.message, /Original loader error:/);
           assert.match(error.message, /Native loader attempts:/);
@@ -231,7 +231,7 @@ try {
             error.loadErrors.some(
               (attempt) =>
                 /Cannot find module/.test(attempt.message) &&
-                /ferrings-linux-x64-gnu|ferrings\\.linux-x64-gnu\\.node/.test(attempt.message)
+                /@avifen\\/ferrings-linux-x64-gnu|ferrings\\.linux-x64-gnu\\.node/.test(attempt.message)
             )
           );
         }
@@ -245,7 +245,7 @@ try {
   const smokeScript = `
     const assert = require('node:assert/strict');
     const net = require('node:net');
-    const ferrings = require('ferrings');
+    const ferrings = require('@avifen/ferrings');
     assert.equal(typeof ferrings.UringTcpServer, 'function');
     assert.equal(typeof ferrings.createTcpServer, 'function');
     assert.equal(typeof ferrings.createTlsServer, 'function');
@@ -307,26 +307,26 @@ try {
     const path = require('node:path');
     const installedPackageDir = ${JSON.stringify(installedPackageDir)};
     const resolveInsidePackage = (specifier) => require.resolve(specifier);
-    assert.equal(resolveInsidePackage('ferrings'), path.join(installedPackageDir, 'index.js'));
-    assert.equal(resolveInsidePackage('ferrings/native'), path.join(installedPackageDir, 'native.js'));
-    assert.equal(resolveInsidePackage('ferrings/native.js'), path.join(installedPackageDir, 'native.js'));
-    assert.equal(resolveInsidePackage('ferrings/tcp-transport'), path.join(installedPackageDir, 'tcp-transport.js'));
-    assert.equal(resolveInsidePackage('ferrings/tcp-transport.js'), path.join(installedPackageDir, 'tcp-transport.js'));
-    assert.equal(resolveInsidePackage('ferrings/zcrx-smoke'), path.join(installedPackageDir, 'zcrx-smoke.js'));
-    assert.equal(resolveInsidePackage('ferrings/zcrx-smoke.js'), path.join(installedPackageDir, 'zcrx-smoke.js'));
-    assert.equal(resolveInsidePackage('ferrings/benchmark/quick-benchmark'), path.join(installedPackageDir, 'benchmark', 'quick-benchmark.js'));
-    assert.equal(resolveInsidePackage('ferrings/benchmark/quick-benchmark.js'), path.join(installedPackageDir, 'benchmark', 'quick-benchmark.js'));
-    assert.equal(resolveInsidePackage('ferrings/examples/tcp-echo'), path.join(installedPackageDir, 'examples', 'tcp-echo.js'));
-    assert.equal(resolveInsidePackage('ferrings/examples/tcp-echo.js'), path.join(installedPackageDir, 'examples', 'tcp-echo.js'));
-    assert.equal(resolveInsidePackage('ferrings/bin/ferrings'), path.join(installedPackageDir, 'bin', 'ferrings.js'));
-    assert.equal(resolveInsidePackage('ferrings/bin/ferrings.js'), path.join(installedPackageDir, 'bin', 'ferrings.js'));
-    assert.equal(require('ferrings/package.json').version, ${JSON.stringify(rootPackageJson.version)});
+    assert.equal(resolveInsidePackage('@avifen/ferrings'), path.join(installedPackageDir, 'index.js'));
+    assert.equal(resolveInsidePackage('@avifen/ferrings/native'), path.join(installedPackageDir, 'native.js'));
+    assert.equal(resolveInsidePackage('@avifen/ferrings/native.js'), path.join(installedPackageDir, 'native.js'));
+    assert.equal(resolveInsidePackage('@avifen/ferrings/tcp-transport'), path.join(installedPackageDir, 'tcp-transport.js'));
+    assert.equal(resolveInsidePackage('@avifen/ferrings/tcp-transport.js'), path.join(installedPackageDir, 'tcp-transport.js'));
+    assert.equal(resolveInsidePackage('@avifen/ferrings/zcrx-smoke'), path.join(installedPackageDir, 'zcrx-smoke.js'));
+    assert.equal(resolveInsidePackage('@avifen/ferrings/zcrx-smoke.js'), path.join(installedPackageDir, 'zcrx-smoke.js'));
+    assert.equal(resolveInsidePackage('@avifen/ferrings/benchmark/quick-benchmark'), path.join(installedPackageDir, 'benchmark', 'quick-benchmark.js'));
+    assert.equal(resolveInsidePackage('@avifen/ferrings/benchmark/quick-benchmark.js'), path.join(installedPackageDir, 'benchmark', 'quick-benchmark.js'));
+    assert.equal(resolveInsidePackage('@avifen/ferrings/examples/tcp-echo'), path.join(installedPackageDir, 'examples', 'tcp-echo.js'));
+    assert.equal(resolveInsidePackage('@avifen/ferrings/examples/tcp-echo.js'), path.join(installedPackageDir, 'examples', 'tcp-echo.js'));
+    assert.equal(resolveInsidePackage('@avifen/ferrings/bin/ferrings'), path.join(installedPackageDir, 'bin', 'ferrings.js'));
+    assert.equal(resolveInsidePackage('@avifen/ferrings/bin/ferrings.js'), path.join(installedPackageDir, 'bin', 'ferrings.js'));
+    assert.equal(require('@avifen/ferrings/package.json').version, ${JSON.stringify(rootPackageJson.version)});
     assert.throws(
-      () => resolveInsidePackage('ferrings/README.md'),
+      () => resolveInsidePackage('@avifen/ferrings/README.md'),
       (error) => error && error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
     );
     assert.throws(
-      () => resolveInsidePackage('ferrings/docs/production.md'),
+      () => resolveInsidePackage('@avifen/ferrings/docs/production.md'),
       (error) => error && error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
     );
   `;
@@ -348,14 +348,14 @@ try {
         createTlsServer,
         IoUringTlsTransportServer,
         zcrxProbe as rootZcrxProbe
-      } from 'ferrings';
+      } from '@avifen/ferrings';
       import native, {
         UringHttpServer,
         zcrxProbe
-      } from 'ferrings/native';
+      } from '@avifen/ferrings/native';
       import nativeJs, {
         UringTcpEchoServer
-      } from 'ferrings/native.js';
+      } from '@avifen/ferrings/native.js';
 
       assert.equal(ferrings.createTcpServer, createTcpServer);
       assert.equal(ferrings.createTlsServer, createTlsServer);
@@ -405,13 +405,13 @@ try {
   const cliVersion = run(binPath, ['--version'], {
     cwd: appDir
   });
-  assert.equal(cliVersion.stdout.trim(), `ferrings ${rootPackageJson.version}`);
+  assert.equal(cliVersion.stdout.trim(), `@avifen/ferrings ${rootPackageJson.version}`);
 
   const cliCaps = run(binPath, ['capabilities', '--json'], {
     cwd: appDir
   });
   const cliCapsReport = JSON.parse(cliCaps.stdout);
-  assert.equal(cliCapsReport.package, 'ferrings');
+  assert.equal(cliCapsReport.package, '@avifen/ferrings');
   assert.equal(cliCapsReport.mode, 'capabilities');
   assert.equal(typeof cliCapsReport.capabilities.ioUringAvailable, 'boolean');
 
@@ -419,7 +419,7 @@ try {
     cwd: appDir
   });
   const cliDoctorReport = JSON.parse(cliDoctor.stdout);
-  assert.equal(cliDoctorReport.package, 'ferrings');
+  assert.equal(cliDoctorReport.package, '@avifen/ferrings');
   assert.equal(cliDoctorReport.mode, 'doctor');
   assert.equal(cliDoctorReport.zcrx.interfaceName, 'lo');
   assert.equal(cliDoctorReport.zcrxRequired, false);
@@ -433,7 +433,7 @@ try {
     cwd: appDir
   });
   const cliProbeReport = JSON.parse(cliProbe.stdout);
-  assert.equal(cliProbeReport.package, 'ferrings');
+  assert.equal(cliProbeReport.package, '@avifen/ferrings');
   assert.equal(cliProbeReport.mode, 'zcrx-probe');
   assert.equal(cliProbeReport.probe.interfaceName, 'lo');
 
@@ -534,7 +534,7 @@ function packNativePackage(packDir, nativePackageDir) {
 
   const pack = run('npm', ['pack', nativePackageDir, '--pack-destination', packDir, '--json']);
   const [packed] = JSON.parse(pack.stdout);
-  assert.equal(packed.name, 'ferrings-linux-x64-gnu');
+  assert.equal(packed.name, '@avifen/ferrings-linux-x64-gnu');
   const packedFiles = new Set(packed.files.map((file) => file.path));
   assert.equal(packedFiles.has('ferrings.linux-x64-gnu.node'), true);
   assert.equal(packedFiles.has('LICENSE-APACHE'), true);
@@ -560,22 +560,22 @@ function assertInstalledTypeSurface(appDir) {
         type ServerInfo,
         type TcpEvent,
         type TcpServerOptions
-      } from 'ferrings';
+      } from '@avifen/ferrings';
       import {
         UringHttpServer,
         zcrxProbe,
         type Capabilities,
         type ServerOptions,
         type ZcrxProbe
-      } from 'ferrings/native';
-      import type { TcpSend } from 'ferrings/native.js';
+      } from '@avifen/ferrings/native';
+      import type { TcpSend } from '@avifen/ferrings/native.js';
       import createTcpTransportExports, {
         type TcpTransportExports
-      } from 'ferrings/tcp-transport';
+      } from '@avifen/ferrings/tcp-transport';
       import {
         runZcrxHardwareSmoke,
         type ZcrxSmokeReport
-      } from 'ferrings/zcrx-smoke';
+      } from '@avifen/ferrings/zcrx-smoke';
 
       const tcpOptions: TcpServerOptions = {
         host: '127.0.0.1',
@@ -677,22 +677,22 @@ function assertInstalledTypeSurface(appDir) {
         type ServerInfo,
         type TcpEvent,
         type TcpServerOptions
-      } from 'ferrings';
+      } from '@avifen/ferrings';
       import native, {
         UringHttpServer,
         zcrxProbe,
         type Capabilities,
         type ServerOptions,
         type ZcrxProbe
-      } from 'ferrings/native';
-      import nativeJs, { type TcpSend } from 'ferrings/native.js';
+      } from '@avifen/ferrings/native';
+      import nativeJs, { type TcpSend } from '@avifen/ferrings/native.js';
       import createTcpTransportExports, {
         type TcpTransportExports
-      } from 'ferrings/tcp-transport';
+      } from '@avifen/ferrings/tcp-transport';
       import zcrxSmoke, {
         runZcrxHardwareSmoke,
         type ZcrxSmokeReport
-      } from 'ferrings/zcrx-smoke';
+      } from '@avifen/ferrings/zcrx-smoke';
 
       const tcpOptions: TcpServerOptions = { host: '127.0.0.1', port: 0 };
       const facade = createTcpServer(tcpOptions, (connection: IoUringTcpConnection) => {

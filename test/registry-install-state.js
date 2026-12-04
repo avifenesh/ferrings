@@ -168,7 +168,7 @@ fs.writeFileSync(
       const libc = process.report?.getReport?.()?.header?.glibcVersionRuntime ? 'gnu' : 'musl';
       const platform = 'linux-' + arch + '-' + libc;
       return {
-        packageName: 'ferrings-' + platform,
+        packageName: '@avifen/ferrings-' + platform,
         nativeFile: 'ferrings.' + platform + '.node',
         cpu: arch,
         libc: libc === 'gnu' ? 'glibc' : 'musl'

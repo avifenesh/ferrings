@@ -44,7 +44,7 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics
-      description: Paste relevant `npx ferrings doctor --json`, benchmark, or test output.
+      description: Paste relevant `npx @avifen/ferrings doctor --json`, benchmark, or test output.
       render: json
     validations:
       required: false

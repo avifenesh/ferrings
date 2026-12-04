@@ -27,28 +27,28 @@ const retryDelayMs = nonNegativeInteger(
 
 const TARGETS = [
   {
-    package: 'ferrings-linux-x64-gnu',
+    package: '@avifen/ferrings-linux-x64-gnu',
     platform: 'linux-x64-gnu',
     main: 'ferrings.linux-x64-gnu.node',
     cpu: ['x64'],
     libc: ['glibc']
   },
   {
-    package: 'ferrings-linux-x64-musl',
+    package: '@avifen/ferrings-linux-x64-musl',
     platform: 'linux-x64-musl',
     main: 'ferrings.linux-x64-musl.node',
     cpu: ['x64'],
     libc: ['musl']
   },
   {
-    package: 'ferrings-linux-arm64-gnu',
+    package: '@avifen/ferrings-linux-arm64-gnu',
     platform: 'linux-arm64-gnu',
     main: 'ferrings.linux-arm64-gnu.node',
     cpu: ['arm64'],
     libc: ['glibc']
   },
   {
-    package: 'ferrings-linux-arm64-musl',
+    package: '@avifen/ferrings-linux-arm64-musl',
     platform: 'linux-arm64-musl',
     main: 'ferrings.linux-arm64-musl.node',
     cpu: ['arm64'],

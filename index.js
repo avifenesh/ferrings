@@ -1,10 +1,10 @@
 'use strict';
 
 const SUPPORTED_NATIVE_PACKAGES = [
-  'ferrings-linux-x64-gnu',
-  'ferrings-linux-x64-musl',
-  'ferrings-linux-arm64-gnu',
-  'ferrings-linux-arm64-musl'
+  '@avifen/ferrings-linux-x64-gnu',
+  '@avifen/ferrings-linux-x64-musl',
+  '@avifen/ferrings-linux-arm64-gnu',
+  '@avifen/ferrings-linux-arm64-musl'
 ];
 const MAX_NATIVE_LOAD_ATTEMPTS = 16;
 
@@ -51,7 +51,7 @@ function createNativeLoadError(cause) {
   }
 
   lines.push(
-    'Reinstall with optional dependencies enabled, for example `npm install ferrings`, and make sure your package manager is not using --omit=optional or --no-optional.'
+    'Reinstall with optional dependencies enabled, for example `npm install @avifen/ferrings`, and make sure your package manager is not using --omit=optional or --no-optional.'
   );
 
   if (cause && cause.message) {
@@ -162,9 +162,9 @@ function expectedNativePackages(target) {
   if (target.platform !== 'linux') return [];
   if (target.arch !== 'x64' && target.arch !== 'arm64') return [];
   if (target.libc === 'gnu' || target.libc === 'musl') {
-    return [`ferrings-linux-${target.arch}-${target.libc}`];
+    return [`@avifen/ferrings-linux-${target.arch}-${target.libc}`];
   }
-  return [`ferrings-linux-${target.arch}-gnu`, `ferrings-linux-${target.arch}-musl`];
+  return [`@avifen/ferrings-linux-${target.arch}-gnu`, `@avifen/ferrings-linux-${target.arch}-musl`];
 }
 
 function normalizeZcrxProbeOptions(options) {

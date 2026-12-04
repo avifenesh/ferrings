@@ -226,7 +226,7 @@ function runScenario({
   if (result.error) throw result.error;
   assert.match(
     result.stdout,
-    /"package": "ferrings"/,
+    /"package": "@avifen\/ferrings"/,
     `expected JSON output\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`
   );
   return {

@@ -14,7 +14,7 @@ const TARGETS = [
   {
     target: 'x86_64-unknown-linux-gnu',
     platform: 'linux-x64-gnu',
-    name: 'ferrings-linux-x64-gnu',
+    name: '@avifen/ferrings-linux-x64-gnu',
     main: 'ferrings.linux-x64-gnu.node',
     cpu: 'x64',
     libc: 'glibc'
@@ -22,7 +22,7 @@ const TARGETS = [
   {
     target: 'aarch64-unknown-linux-gnu',
     platform: 'linux-arm64-gnu',
-    name: 'ferrings-linux-arm64-gnu',
+    name: '@avifen/ferrings-linux-arm64-gnu',
     main: 'ferrings.linux-arm64-gnu.node',
     cpu: 'arm64',
     libc: 'glibc'
@@ -30,7 +30,7 @@ const TARGETS = [
   {
     target: 'x86_64-unknown-linux-musl',
     platform: 'linux-x64-musl',
-    name: 'ferrings-linux-x64-musl',
+    name: '@avifen/ferrings-linux-x64-musl',
     main: 'ferrings.linux-x64-musl.node',
     cpu: 'x64',
     libc: 'musl'
@@ -38,7 +38,7 @@ const TARGETS = [
   {
     target: 'aarch64-unknown-linux-musl',
     platform: 'linux-arm64-musl',
-    name: 'ferrings-linux-arm64-musl',
+    name: '@avifen/ferrings-linux-arm64-musl',
     main: 'ferrings.linux-arm64-musl.node',
     cpu: 'arm64',
     libc: 'musl'

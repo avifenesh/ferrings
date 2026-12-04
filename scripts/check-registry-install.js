@@ -159,7 +159,7 @@ function runSmokeScript(nativeTarget, appDir) {
     const optionalPackageJson = require(${JSON.stringify(`${nativeTarget.packageName}/package.json`)});
     assert.equal(optionalPackageJson.version, ${JSON.stringify(version)});
 
-    const ferrings = require('ferrings');
+    const ferrings = require('@avifen/ferrings');
     assert.equal(typeof ferrings.createTcpServer, 'function');
     assert.equal(typeof ferrings.capabilities, 'function');
 
@@ -227,35 +227,35 @@ function runCommonJsExportsSmoke(installedPackageDir, appDir) {
     const path = require('node:path');
     const installedPackageDir = ${JSON.stringify(installedPackageDir)};
 
-    const ferrings = require('ferrings');
-    const native = require('ferrings/native');
-    const nativeJs = require('ferrings/native.js');
-    const tcpTransportFactory = require('ferrings/tcp-transport');
-    const zcrxSmoke = require('ferrings/zcrx-smoke');
+    const ferrings = require('@avifen/ferrings');
+    const native = require('@avifen/ferrings/native');
+    const nativeJs = require('@avifen/ferrings/native.js');
+    const tcpTransportFactory = require('@avifen/ferrings/tcp-transport');
+    const zcrxSmoke = require('@avifen/ferrings/zcrx-smoke');
 
     assert.equal(typeof ferrings.UringTcpServer, 'function');
     assert.equal(ferrings.UringTcpServer, native.UringTcpServer);
     assert.equal(native.UringTcpEchoServer, nativeJs.UringTcpEchoServer);
     assert.equal(typeof tcpTransportFactory, 'function');
     assert.equal(typeof zcrxSmoke.runZcrxHardwareSmoke, 'function');
-    assert.equal(require('ferrings/package.json').version, ${JSON.stringify(version)});
-    assert.equal(require.resolve('ferrings'), path.join(installedPackageDir, 'index.js'));
-    assert.equal(require.resolve('ferrings/native'), path.join(installedPackageDir, 'native.js'));
-    assert.equal(require.resolve('ferrings/native.js'), path.join(installedPackageDir, 'native.js'));
+    assert.equal(require('@avifen/ferrings/package.json').version, ${JSON.stringify(version)});
+    assert.equal(require.resolve('@avifen/ferrings'), path.join(installedPackageDir, 'index.js'));
+    assert.equal(require.resolve('@avifen/ferrings/native'), path.join(installedPackageDir, 'native.js'));
+    assert.equal(require.resolve('@avifen/ferrings/native.js'), path.join(installedPackageDir, 'native.js'));
     assert.equal(
-      require.resolve('ferrings/tcp-transport'),
+      require.resolve('@avifen/ferrings/tcp-transport'),
       path.join(installedPackageDir, 'tcp-transport.js')
     );
     assert.equal(
-      require.resolve('ferrings/zcrx-smoke'),
+      require.resolve('@avifen/ferrings/zcrx-smoke'),
       path.join(installedPackageDir, 'zcrx-smoke.js')
     );
     assert.equal(
-      require.resolve('ferrings/bin/ferrings'),
+      require.resolve('@avifen/ferrings/bin/ferrings'),
       path.join(installedPackageDir, 'bin', 'ferrings.js')
     );
     assert.throws(
-      () => require.resolve('ferrings/README.md'),
+      () => require.resolve('@avifen/ferrings/README.md'),
       (error) => error && error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
     );
   `;
@@ -280,15 +280,15 @@ function runEsmSmoke(nativeTarget, appDir) {
       createTcpServer,
       IoUringTcpTransportServer,
       zcrxProbe as rootZcrxProbe
-    } from 'ferrings';
+    } from '@avifen/ferrings';
     import native, {
       UringHttpServer,
       zcrxProbe
-    } from 'ferrings/native';
+    } from '@avifen/ferrings/native';
     import nativeJs, {
       UringTcpEchoServer
-    } from 'ferrings/native.js';
-    import zcrxSmoke from 'ferrings/zcrx-smoke';
+    } from '@avifen/ferrings/native.js';
+    import zcrxSmoke from '@avifen/ferrings/zcrx-smoke';
 
     const require = createRequire(import.meta.url);
     const optionalPackageJson = require(${JSON.stringify(`${nativeTarget.packageName}/package.json`)});
@@ -462,7 +462,7 @@ function detectNativeTarget() {
   const platform = `linux-${arch}-${libc}`;
   return {
     platform,
-    packageName: `ferrings-${platform}`,
+    packageName: `@avifen/ferrings-${platform}`,
     nativeFile: `ferrings.${platform}.node`,
     cpu: arch,
     libc: libc === 'gnu' ? 'glibc' : 'musl'

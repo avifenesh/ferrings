@@ -87,7 +87,7 @@ assert.match(changelog, new RegExp(`^## ${escapeRegExp(rootPackage.version)} - `
 
 const readmeBenchmarkVersion = matchVersion(
   readme,
-  /Measured on [^\n]+ with `ferrings@([^`]+)`/,
+  /Measured on [^\n]+ with `(?:@avifen\/)?ferrings@([^`]+)`/,
   'README benchmark package version'
 );
 assert.equal(
@@ -95,7 +95,7 @@ assert.equal(
   rootPackage.version,
   `README benchmark version ${readmeBenchmarkVersion} must match package version ${rootPackage.version}`
 );
-const readmePackageVersions = [...readme.matchAll(/`ferrings@([^`]+)`/g)].map((match) => match[1]);
+const readmePackageVersions = [...readme.matchAll(/`(?:@avifen\/)?ferrings@([^`]+)`/g)].map((match) => match[1]);
 assert.ok(readmePackageVersions.length > 0, 'README must include at least one ferrings@version package claim');
 for (const version of readmePackageVersions) {
   assert.equal(
@@ -149,7 +149,7 @@ function matchVersion(content, pattern, label) {
 }
 
 function assertLockfileOptionalNativePackage(name) {
-  const target = name.replace(/^ferrings-/, '');
+  const target = name.replace(/^@avifen\/ferrings-/, '');
   const nativePackage = readJson(path.join(repoRoot, 'npm', target, 'package.json'));
   const locked = lock.packages[`node_modules/${name}`];
   assert.ok(locked, `package-lock must include optional native package ${name}`);

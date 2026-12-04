@@ -63,7 +63,7 @@ try {
   ]);
   const [nativePacked] = JSON.parse(nativePack.stdout);
   assert.ok(nativePacked, 'native npm pack should report one package');
-  assert.equal(nativePacked.name, 'ferrings-linux-x64-gnu');
+  assert.equal(nativePacked.name, '@avifen/ferrings-linux-x64-gnu');
   const nativePackedFiles = new Set(nativePacked.files.map((file) => file.path));
   assert.equal(nativePackedFiles.has('ferrings.linux-x64-gnu.node'), true);
   assert.equal(nativePackedFiles.has('LICENSE-APACHE'), true);
@@ -80,11 +80,11 @@ try {
     { cwd: appDir }
   );
 
-  const installedBaseDir = path.join(appDir, 'node_modules', 'ferrings');
+  const installedBaseDir = path.join(appDir, 'node_modules', '@avifen/ferrings');
   const installedNativePackageDir = path.join(
     appDir,
     'node_modules',
-    'ferrings-linux-x64-gnu'
+    '@avifen/ferrings-linux-x64-gnu'
   );
   const embeddedNative = path.join(installedBaseDir, 'ferrings.linux-x64-gnu.node');
   const optionalNative = path.join(installedNativePackageDir, 'ferrings.linux-x64-gnu.node');
@@ -94,18 +94,18 @@ try {
   const smokeScript = `
     const assert = require('node:assert/strict');
     const net = require('node:net');
-    const ferrings = require('ferrings');
-    const nativePackage = require('ferrings-linux-x64-gnu');
-    const nativePackageJson = require('ferrings-linux-x64-gnu/package.json');
-    assert.equal(require.resolve('ferrings-linux-x64-gnu'), ${JSON.stringify(optionalNative)});
+    const ferrings = require('@avifen/ferrings');
+    const nativePackage = require('@avifen/ferrings-linux-x64-gnu');
+    const nativePackageJson = require('@avifen/ferrings-linux-x64-gnu/package.json');
+    assert.equal(require.resolve('@avifen/ferrings-linux-x64-gnu'), ${JSON.stringify(optionalNative)});
     assert.equal(
-      require.resolve('ferrings-linux-x64-gnu/package.json'),
+      require.resolve('@avifen/ferrings-linux-x64-gnu/package.json'),
       ${JSON.stringify(path.join(installedNativePackageDir, 'package.json'))}
     );
-    assert.equal(nativePackageJson.version, require('ferrings/package.json').version);
+    assert.equal(nativePackageJson.version, require('@avifen/ferrings/package.json').version);
     assert.equal(typeof nativePackage.UringTcpServer, 'function');
     assert.throws(
-      () => require.resolve('ferrings-linux-x64-gnu/LICENSE-MIT'),
+      () => require.resolve('@avifen/ferrings-linux-x64-gnu/LICENSE-MIT'),
       (error) => error && error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
     );
     assert.equal(typeof ferrings.createTcpServer, 'function');

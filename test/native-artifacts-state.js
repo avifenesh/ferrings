@@ -11,7 +11,7 @@ const rootPackage = require('../package.json');
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'ferrings-artifacts-'));
 const artifacts = path.join(fixture, 'artifacts');
 const napi = path.join(repoRoot, 'node_modules', '.bin', 'napi');
-const platforms = Object.keys(rootPackage.optionalDependencies).map((name) => name.slice('ferrings-'.length));
+const platforms = Object.keys(rootPackage.optionalDependencies).map((name) => name.slice('@avifen/ferrings-'.length));
 
 try {
   fs.writeFileSync(path.join(fixture, 'package.json'), JSON.stringify(rootPackage));

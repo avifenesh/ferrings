@@ -48,7 +48,7 @@ assert.deepEqual(
       'NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}',
       'NPM_TOKEN is configured in GitHub secrets',
       `${npmrcPrefix}${'${NPM_TOKEN}'}`,
-      'npm install ferrings'
+      'npm install @avifen/ferrings'
     ].join('\n'),
     'safe-doc.txt'
   ),
