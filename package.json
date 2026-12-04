@@ -1,6 +1,6 @@
 {
   "name": "@avifen/ferrings",
-  "version": "0.2.49",
+  "version": "0.2.50",
   "description": "Linux io_uring TCP transport for Node.js services",
   "main": "index.js",
   "types": "index.d.ts",
@@ -182,10 +182,10 @@
     "typescript": "^7.0.2"
   },
   "optionalDependencies": {
-    "@avifen/ferrings-linux-arm64-gnu": "0.2.49",
-    "@avifen/ferrings-linux-arm64-musl": "0.2.49",
-    "@avifen/ferrings-linux-x64-gnu": "0.2.49",
-    "@avifen/ferrings-linux-x64-musl": "0.2.49"
+    "@avifen/ferrings-linux-arm64-gnu": "0.2.50",
+    "@avifen/ferrings-linux-arm64-musl": "0.2.50",
+    "@avifen/ferrings-linux-x64-gnu": "0.2.50",
+    "@avifen/ferrings-linux-x64-musl": "0.2.50"
   },
   "napi": {
     "binaryName": "ferrings",

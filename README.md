@@ -14,11 +14,11 @@ The broadly deployable path is multishot accept/recv plus provided buffer rings.
 
 ## Benchmarks
 
-`ferrings@0.2.49` on Node `v26.4.0` reached **2.51x** Node `http` throughput, **2.34x** Node `net` throughput on the native TCP path, **2.00x** throughput through the Node-style TCP facade, **2.02x** with facade batch sends, and **37-57% fewer server syscalls per completed connection** on the same host.
+`@avifen/ferrings@0.2.50` ships the transport measured below as release 0.2.49. On Node `v26.4.0` it reached **2.51x** Node `http` throughput, **2.34x** Node `net` throughput on the native TCP path, **2.00x** throughput through the Node-style TCP facade, **2.02x** with facade batch sends, and **37-57% fewer server syscalls per completed connection** on the same host.
 
 Benchmarks are first because this package exists to remove measurable overhead from high-concurrency Node networking. These are default-transport results: multishot accept/recv plus provided buffer rings, with ZCRX disabled. They do not require specialized NIC receive support.
 
-Measured on 2026-06-29 with `ferrings@0.2.49`, Node `v26.4.0`, npm `11.17.0`, Rust `1.96.0`, Linux `7.0.0-27-generic`, Intel Core Ultra 9 275HX, loopback traffic, 5,000 completed requests per case, `strace -f -c`, and an 8 MiB locked-memory limit. Absolute numbers are machine-specific; rerun this on the machine class you plan to deploy.
+Measured on 2026-06-29 with release 0.2.49 and carried over with `@avifen/ferrings@0.2.50`, which changes dependencies and the npm scope with no transport behavior change. Setup: Node `v26.4.0`, npm `11.17.0`, Rust `1.96.0`, Linux `7.0.0-27-generic`, Intel Core Ultra 9 275HX, loopback traffic, 5,000 completed requests per case, `strace -f -c`, and an 8 MiB locked-memory limit. Absolute numbers are machine-specific; rerun this on the machine class you plan to deploy.
 
 | Workload | Baseline | ferrings path | Baseline req/s | ferrings req/s | Result |
 | --- | --- | --- | ---: | ---: | --- |
@@ -66,7 +66,7 @@ Watch throughput, server syscalls per completed connection, and tail latency tog
 npm install @avifen/ferrings
 ```
 
-From the next npm release the package is `@avifen/ferrings`, with native packages under `@avifen/ferrings-linux-*`. The unscoped `ferrings` packages stay at 0.2.49, their last published version. The `ferrings` command name is unchanged.
+The npm package is `@avifen/ferrings` from 0.2.50, with native packages under `@avifen/ferrings-linux-*`. The unscoped `ferrings` packages stay at 0.2.49. The `ferrings` command name is unchanged.
 
 CommonJS and ESM named imports are both supported:
 

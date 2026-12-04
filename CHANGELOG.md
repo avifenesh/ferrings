@@ -6,16 +6,21 @@ This project follows semver for published npm package versions while it is in th
 `0.x` line: patch releases are intended to be safe updates, and minor releases
 may adjust APIs, defaults, or packaging.
 
-## Unreleased
+## 0.2.50 - 2026-12-04
 
-- Moved the npm packages to the `@avifen` scope, starting with the next npm
-  release: the root package is `@avifen/ferrings` and the native packages are
+- Moved the npm packages to the `@avifen` scope. From this release the root
+  package is `@avifen/ferrings` and the native packages are
   `@avifen/ferrings-linux-<arch>-<libc>`. The installed `ferrings` command is
   unchanged. The unscoped `ferrings` packages stay at 0.2.49.
-- Updated N-API build dependencies and switched the connection counter to
-  `AtomicU64::try_update` so current stable Rust passes the strict Clippy gate.
+- Updated the Rust and N-API dependencies and regenerated the native loader
+  with the current `@napi-rs/cli`.
+- Fixed two lints so current stable Rust passes the strict Clippy gate: the
+  connection counter uses `AtomicU64::try_update`, and the TCP send completion
+  returns `close_after_send` directly. No transport behavior change.
 - Moved the type smoke test to TypeScript 7.0, the native compiler. CI installs
   its platform package after `npm ci --omit=optional`, which skips it.
+- Kept the README benchmark snapshot from 0.2.49. It was not measured again for
+  this release.
 
 ## 0.2.49 - 2026-06-29
 

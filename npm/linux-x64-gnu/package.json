@@ -1,6 +1,6 @@
 {
   "name": "@avifen/ferrings-linux-x64-gnu",
-  "version": "0.2.49",
+  "version": "0.2.50",
   "description": "Native ferrings binding for linux-x64-gnu",
   "main": "ferrings.linux-x64-gnu.node",
   "exports": {
