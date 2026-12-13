@@ -75,7 +75,10 @@ async function stopDuringAccepts(useZeroCopySend) {
       console.log('ready');
     `], { stdio: ['pipe', 'pipe', 'inherit'], timeout: 5000 });
     const closed = once(child, 'close');
-    const [ready] = await once(child.stdout, 'data');
+    const [ready] = await Promise.race([
+      once(child.stdout, 'data'),
+      closed.then(() => { throw new Error('client process exited before readiness'); })
+    ]);
     assert.equal(ready.toString().trim(), 'ready');
     let attempts = '';
     child.stdout.on('data', (chunk) => { attempts += chunk; });
