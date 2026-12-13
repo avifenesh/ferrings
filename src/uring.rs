@@ -4770,8 +4770,79 @@ fn drain_tcp_shutdown_sends<C: cqueue::EntryMarker>(
         }
     }
 
-    // Keep outstanding sends (including SEND_ZC awaiting notification) in
-    // state until the ring has been torn down. Socket ownership stays there too.
+    if state.connections.is_empty() {
+        return Ok(());
+    }
+
+    // A partial completion on the last drain iteration may have queued a
+    // continuation. Submit it while the fd still belongs to this connection.
+    worker.ring.submit()?;
+    let mut outstanding = HashMap::new();
+    for (_, mut connection) in state.connections.drain() {
+        if let Some(send) = connection.active_send.take() {
+            outstanding.insert(connection.id, send);
+        }
+        // The graceful interval has expired. Abort stalled streams so the
+        // network stack can release any referenced zero-copy pages.
+        let linger = libc::linger {
+            l_onoff: 1,
+            l_linger: 0,
+        };
+        // SAFETY: the connection owns this socket and linger is a live
+        // SO_LINGER value for the duration of setsockopt.
+        unsafe {
+            libc::setsockopt(
+                connection.socket.0,
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
+                (&linger as *const libc::linger).cast(),
+                std::mem::size_of_val(&linger) as _,
+            );
+        }
+        drop(connection.socket);
+        stats.record_connection_close();
+    }
+    state.id_to_fd.clear();
+
+    // Cancellation is a request, not evidence of buffer release. In
+    // particular, a SEND_ZC result with MORE still needs its notification.
+    let _ = worker.ring.submitter().register_sync_cancel(
+        Some(Timespec::from(Duration::from_millis(100))),
+        types::CancelBuilder::any(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while !outstanding.is_empty() {
+        worker.collect_completions();
+        while let Some(entry) = worker.pending.pop_front() {
+            let cqe: cqueue::Entry = entry.into();
+            let (op, token) = unpack_user_data(cqe.user_data());
+            if op == OP_SEND && !cqueue::more(cqe.flags()) {
+                outstanding.remove(&unpack_connection_id(token));
+            } else {
+                close_unclaimed_accept(cqe.user_data(), cqe.result());
+            }
+        }
+        if outstanding.is_empty() {
+            break;
+        }
+        if Instant::now() >= deadline
+            || wait_until_completion(&worker.ring, Some(deadline)).is_err()
+        {
+            // The kernel did not establish that it released this storage.
+            // Never let the allocator recycle an unconfirmed in-flight buffer.
+            if outstanding.values().any(|send| send.slot().is_some()) {
+                if let Some(pool) = fixed_send_pool {
+                    std::mem::forget(std::mem::take(&mut pool.buffers));
+                }
+            }
+            for (_, send) in outstanding {
+                std::mem::forget(send);
+            }
+            return Err("TCP shutdown did not receive terminal send completions"
+                .to_string()
+                .into());
+        }
+    }
     Ok(())
 }
 

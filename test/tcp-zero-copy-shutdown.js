@@ -49,8 +49,8 @@ async function stopWithPendingZeroCopySend() {
   await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
-async function stopDuringAccepts() {
-  const server = new UringTcpServer({ socketSendBufferSize: 4096 });
+async function stopDuringAccepts(useZeroCopySend) {
+  const server = new UringTcpServer({ socketSendBufferSize: 4096, useZeroCopySend });
   const { port } = server.start(({ eventType, connectionId }) => {
     if (eventType === 'data') server.send(connectionId, Buffer.alloc(8 * 1024 * 1024));
   });
@@ -62,17 +62,30 @@ async function stopDuringAccepts() {
     // the large response is still blocked on our paused client.
     const child = spawn(process.execPath, ['-e', `
       const net = require('node:net');
-      for (let i = 0; i < 8; i++) {
-        setTimeout(() => {
-          const peer = net.connect(${port}, '127.0.0.1', () => peer.end());
-          peer.on('error', () => {});
-          peer.setTimeout(1000, () => peer.destroy());
-        }, i * 15);
-      }
-    `], { stdio: 'ignore', timeout: 5000 });
+      process.stdin.once('data', () => {
+        for (let i = 0; i < 8; i++) {
+          setTimeout(() => {
+            const peer = net.connect(${port}, '127.0.0.1', () => peer.end());
+            console.log(process.hrtime.bigint().toString());
+            peer.on('error', () => {});
+            peer.setTimeout(1000, () => peer.destroy());
+          }, i * 15);
+        }
+      });
+      console.log('ready');
+    `], { stdio: ['pipe', 'pipe', 'inherit'], timeout: 5000 });
     const closed = once(child, 'close');
+    const [ready] = await once(child.stdout, 'data');
+    assert.equal(ready.toString().trim(), 'ready');
+    let attempts = '';
+    child.stdout.on('data', (chunk) => { attempts += chunk; });
+    child.stdin.end('go');
+    const start = process.hrtime.bigint();
     server.stop();
+    const end = process.hrtime.bigint();
     assert.deepEqual(await closed, [0, null]);
+    assert.ok(attempts.trim().split(/\s+/).map(BigInt).some((at) => start <= at && at <= end),
+      'no connection attempts overlapped shutdown');
   } finally {
     server.stop();
     const closed = once(client, 'close');
@@ -87,7 +100,8 @@ async function stopDuringAccepts() {
     await stopWithPendingZeroCopySend();
   }
   assert.equal(socketFdCount(), before);
-  await stopDuringAccepts();
+  await stopDuringAccepts(false);
+  await stopDuringAccepts(true);
   assert.equal(socketFdCount(), before);
   console.log('tcp zero-copy shutdown ok');
 })().catch((error) => {
