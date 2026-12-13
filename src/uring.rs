@@ -4444,23 +4444,6 @@ fn close_tcp_connection_after_send_by_id(
     let Some(&fd) = state.id_to_fd.get(&connection_id) else {
         return Ok(());
     };
-    close_tcp_connection_after_send(fd, state, event_emitter, fixed_send_pool, stats)
-}
-
-fn close_tcp_connection_after_send(
-    fd: RawFd,
-    state: &mut TcpWorkerState,
-    event_emitter: &mut TcpEventEmitter,
-    fixed_send_pool: Option<&mut FixedSendBufferPool>,
-    stats: &TransportStats,
-) -> Result<(), UringError> {
-    let Some(connection) = state.connections.get_mut(&fd) else {
-        return Ok(());
-    };
-    if connection.active_send.is_some() || !connection.send_queue.is_empty() {
-        connection.close_after_send = true;
-        return Ok(());
-    }
     close_tcp_connection(fd, state, event_emitter, true, fixed_send_pool, stats)
 }
 
@@ -5535,6 +5518,9 @@ fn close_tcp_connection(
     let Some(connection) = state.connections.get_mut(&fd) else {
         return Ok(());
     };
+    if let Some(at) = connection.half_close_deadline.take() {
+        state.half_close_deadlines.remove(&(at, fd));
+    }
     if connection.active_send.is_some() {
         connection.close_after_send = true;
         return Ok(());
@@ -5543,9 +5529,6 @@ fn close_tcp_connection(
     let Some(mut connection) = state.connections.remove(&fd) else {
         return Ok(());
     };
-    if let Some(at) = connection.half_close_deadline {
-        state.half_close_deadlines.remove(&(at, fd));
-    }
     state.id_to_fd.remove(&connection.id);
     release_tcp_send(
         connection.active_send.take(),

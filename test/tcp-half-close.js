@@ -108,6 +108,37 @@ async function withServer(options, start) {
     return info;
   });
   assert.equal(expired, '');
+  // The peer sends another request and FIN while the first reply is
+  // blocked. An explicit close must cancel the second request's timer.
+  const server = new UringTcpServer({ halfCloseTimeoutMs: 1000, socketSendBufferSize: 4096 });
+  const payload = Buffer.alloc(1024 * 1024);
+  const { port } = server.start(({ eventType, connectionId, data }) => {
+    if (eventType !== 'data') return;
+    if (data.toString() === 'a') {
+      server.send(connectionId, payload);
+    } else {
+      setTimeout(() => {
+        server.closeConnection(connectionId);
+        socket.resume();
+      }, 30);
+    }
+  });
+  const socket = net.connect(port, '127.0.0.1', () => socket.write('a'));
+  let bytes = 0;
+  socket.once('data', () => {
+    socket.pause();
+    socket.end('b');
+  });
+  socket.on('data', (data) => { bytes += data.length; });
+  socket.setTimeout(3000, () => socket.destroy(new Error('blocked send did not close')));
+  try {
+    await require('node:events').once(socket, 'end');
+    assert.equal(bytes, payload.length);
+    assert.equal(server.info().halfCloseTimeouts, 0);
+  } finally {
+    socket.destroy();
+    server.stop();
+  }
   console.log('tcp half-close ok');
 })().catch((error) => {
   console.error(error);

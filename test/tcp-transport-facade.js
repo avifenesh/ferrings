@@ -197,6 +197,12 @@ function verifyClosedFacadeIgnoresLateNativeEvents() {
   stale([{ eventType: 'close', connectionId: 1 }, connect]);
   assert.equal(server.connections()[0], current);
   assert.equal(current.destroyed, false);
+  current.on('close', () => {
+    server.close();
+    server.listen();
+    server.on('connectionClose', () => assert.fail('old close crossed restart'));
+  });
+  nativeCallback([{ eventType: 'close', connectionId: 1 }]);
 
   server.once('connection', () => {
     server.close();

@@ -310,7 +310,7 @@ function createTcpTransportExports(UringTcpServer) {
           this._connections.delete(existingConnection.id);
           existingConnection.destroyed = true;
           emitCapturing(errors, existingConnection, 'close');
-          emitCapturing(errors, this, 'connectionClose', existingConnection);
+          if (this._native === native) emitCapturing(errors, this, 'connectionClose', existingConnection);
           if (this._native !== native) return throwCaptured(errors);
         }
         const connection = new IoUringTcpConnection(this, event);
@@ -330,7 +330,7 @@ function createTcpTransportExports(UringTcpServer) {
         this._connections.delete(connection.id);
         connection.destroyed = true;
         emitCapturing(errors, connection, 'close');
-        emitCapturing(errors, this, 'connectionClose', connection);
+        if (this._native === native) emitCapturing(errors, this, 'connectionClose', connection);
       }
       throwCaptured(errors);
     }
@@ -504,6 +504,8 @@ function createTcpTransportExports(UringTcpServer) {
         tlsServer.emit('connection', new IoUringConnectionDuplex(connection));
       });
       tlsServer.on('tlsClientError', (error, socket) => {
+        // A handshake timeout can report an error while the TCP stream is still open.
+        socket.destroy();
         if (this._tcpServer === tcpServer) this.emit('tlsClientError', error, socket);
       });
       tlsServer.on('secureConnection', (socket) => {

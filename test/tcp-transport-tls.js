@@ -161,6 +161,20 @@ async function checkClientCertificate(provideCert, rejectUnauthorized) {
 }
 
 (async () => {
+  const silentServer = createTlsServer({ key: TEST_KEY, cert: TEST_CERT, handshakeTimeout: 30 });
+  const silent = net.connect(silentServer.start().port, '127.0.0.1');
+  try {
+    const errors = [];
+    silentServer.on('tlsClientError', (error) => errors.push(error.code));
+    silent.setTimeout(1500, () => silent.destroy(new Error('handshake timeout left TCP open')));
+    await require('node:events').once(silent, 'close');
+    assert.deepEqual(errors, ['ERR_TLS_HANDSHAKE_TIMEOUT']);
+    assert.equal(silentServer.info().activeConnections, 0);
+  } finally {
+    silent.destroy();
+    silentServer.close();
+  }
+
   await checkClientCertificate(true, true);
   await checkClientCertificate(false, true);
   await checkClientCertificate(false, false);
