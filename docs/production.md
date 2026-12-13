@@ -1,18 +1,35 @@
 # Production Runbook
 
-This runbook is for deploying ferrings in Linux Node.js services and validating
-that the native transport is actually active.
+Use this runbook to verify the installed binding, monitor a running server
+and check a new build before rollout.
 
 ## Supported Targets
 
 - Linux only.
-- Node.js 22, 24, or 26. Node 26 is the current release line; Node 24 and 22
-  are LTS.
+- Node.js 22, 24, or 26. CI tests all three release lines.
 - `x64` or `arm64`.
 - glibc or musl.
 - The root package must install one matching optional native package:
   `@avifen/ferrings-linux-x64-gnu`, `@avifen/ferrings-linux-x64-musl`,
   `@avifen/ferrings-linux-arm64-gnu`, or `@avifen/ferrings-linux-arm64-musl`.
+
+## Release and source builds
+
+The npm release 0.2.50 predates `writev()`, `endv()`, `sendv()`, the
+half-close timer and the TLS and shutdown changes in
+[Unreleased](../CHANGELOG.md#unreleased). Use the
+[source build instructions](../README.md#build-from-source) to test these
+changes. Run `node bin/ferrings.js doctor --require-ready --json` from the
+checkout to check the local binding.
+
+For an installed service, verify the loaded API as well as the version.
+A local build and the published package can have the same version number.
+
+```bash
+node -e "const f = require('@avifen/ferrings'); console.log(typeof new f.UringTcpServer().sendv)"
+```
+
+Expect `undefined` on 0.2.50 from npm and `function` with the new binding.
 
 ## Install Verification
 
@@ -48,30 +65,63 @@ attempted NAPI loader paths/packages, so install diagnostics can still run.
 
 ## Runtime Counters
 
-All servers expose `ServerInfo`. In production, export or log at least:
+Read `server.info()` while the server is running. The object returned by
+`start()` is an initial snapshot. Sample the counters periodically and reset
+your baseline after a restart. Native 64-bit counters clamp to
+`Number.MAX_SAFE_INTEGER` when exposed to JavaScript.
 
-- `acceptedConnections`
-- `closedConnections`
-- `rejectedConnections`
-- `bytesReceived`
-- `bytesSent`
-- `recvBufferStarvations`
-- `eventQueueDrops`
-- `sendQueueDrops`
-- `fixedSendBufferMisses`
-- `zeroCopySend`
-- `zcrxReady`
-- `zcrxPackets`
-- `zcrxBytes`
+| Signal | What to check |
+| --- | --- |
+| `activeConnections`, `acceptedConnections`, `closedConnections`, `rejectedConnections` | Compare current connections with `maxConnections`. A rise in rejections means the worker reached the configured limit. |
+| `bytesReceived`, `bytesSent` | Track both rates alongside completed application requests. Sent bytes do not confirm peer receipt. |
+| `commandQueueDrops` | JS could not enqueue a command. Check write return values and `commandQueueCapacity`. |
+| `eventQueueDrops` | The worker dropped events headed to JS. Check event loop stalls and `eventQueueCapacity`. An application may have missed stream data or a close. |
+| `sendQueueDrops` | A connection's native backlog filled after command acceptance. Check slow readers and `sendQueueCapacity`. |
+| `idleTimeouts`, `halfCloseTimeouts` | Separate idle evictions from expired reply windows. The second counter requires the source build. |
+| `recvBufferStarvations`, `fixedSendBufferMisses` | Check buffer counts, sizes, workload and locked memory limits before increasing allocations. |
+| `zeroCopySend`, `zeroCopySendRequests`, `zeroCopySendCopied`, `zeroCopySendErrors` | Check whether the kernel copied data or sends fell back. Enabling the option alone does not establish zero-copy delivery. |
+| `zcrxReady`, `zcrxPackets`, `zcrxBytes` | Verify activity on a [validated NIC path](#zcrx-validation). |
 
-Runtime counters are reported as JavaScript `number` values backed by 64-bit
-native atomics and clamp only at `Number.MAX_SAFE_INTEGER`. They are suitable
-for long-lived service telemetry; scrape them periodically rather than assuming
-process-lifetime counters reset before 4 GiB or 4B events.
+### Writes and half-closes
 
-Treat increasing queue drops, receive buffer starvation, or fixed-send misses as
-capacity signals. Raise queue, receive-buffer, or send-buffer limits only after
-checking `RLIMIT_MEMLOCK`, process memory, and workload shape.
+With the source build, use `connection.endv([header, body])` for a
+multi-part final reply to one peer. Use `server.sendBatchAndClose(sends)`
+for replies to several peers. Each batch entry can consume a separate
+send slot. A vector combines the parts for one connection into one payload.
+
+On the plain TCP facade, `false` means the write was rejected. The facade
+does not retry it on `drain`. A `true` result for a nonempty write confirms
+command acceptance. The per-connection backlog can still overflow.
+If delivery matters, use acknowledgements in the application protocol.
+
+When the peer sends FIN after exchanging data, it can still read your
+reply. The worker waits up to `halfCloseTimeoutMs` (default 500 ms) for
+the next part. Each nonempty write the worker queues restarts that window.
+An accepted `end()` or `endv()` cancels it and lets pending sends drain.
+Setting the timeout to zero skips the wait for new writes. An earlier idle
+timeout can close an idle connection first.
+
+If `halfCloseTimeouts` rises, check whether the handler explicitly ends
+its reply. Expiry can also mean the last write finished and the handler
+left the stream open. Compare the deadline with the time between queued
+writes before increasing it.
+
+### Shutdown and restarts
+
+Remove the instance from traffic and finish application requests before
+calling `server.close()` on a facade or `stop()` on a raw server. These
+calls stop the worker synchronously. A TCP worker gives pending sends a
+bounded drain period and can abort stalled sockets. TLS shutdown destroys
+the remaining TLS sockets. Use a connection's `end()` for a final reply.
+
+The source build reclaims sockets accepted during shutdown, including
+those waiting behind a full completion queue. If the kernel has yet to
+confirm a send buffer is safe to reuse when the shutdown deadline passes,
+the worker retains that storage until process exit. Investigate memory growth across
+repeated stops with blocked clients.
+
+Discard cached connection IDs when restarting. The facade ignores late
+callbacks from the old worker, but a new worker can reuse numeric IDs.
 
 ## Deployment Defaults
 
@@ -87,12 +137,10 @@ const server = createTcpServer(
     backlog: 1024,
     queueDepth: 64,
     bufferCount: 512,
-    bufferSize: 2048,
-    useRecvBundle: true,
-    useZeroCopySend: true
+    bufferSize: 2048
   },
   (connection) => {
-    connection.on('data', (data) => {
+    connection.once('data', (data) => {
       connection.end(data);
     });
   }
@@ -101,9 +149,10 @@ const server = createTcpServer(
 server.listen();
 ```
 
-Tune from counters rather than from defaults alone. Larger `queueDepth`,
-`bufferCount`, `sendBufferCount`, and fixed buffers can require a higher locked
-memory limit.
+This example echoes one received chunk and closes. TCP can split a request
+across chunks. Parse your protocol's message boundaries before replying.
+Test `useRecvBundle` and `useZeroCopySend` separately on the target host.
+Larger queues and buffer pools can require a higher locked memory limit.
 
 For encrypted clients, use the optional TLS facade. TLS is handled by Node's
 `tls.TLSSocket`; ferrings supplies the accepted TCP stream underneath:
@@ -118,13 +167,10 @@ const server = createTlsServer(
     cert: fs.readFileSync('/etc/ferrings/server-cert.pem'),
     host: '0.0.0.0',
     port: 8443,
-    ALPNProtocols: ['http/1.1'],
-    handshakeTimeout: 120000,
-    useRecvBundle: true,
-    useZeroCopySend: true
+    handshakeTimeout: 120000
   },
   (socket) => {
-    socket.on('data', (data) => {
+    socket.once('data', (data) => {
       socket.end(data);
     });
   }
@@ -137,9 +183,30 @@ server.on('tlsClientError', (error) => {
 server.listen();
 ```
 
-Treat TLS certificate rotation, SNI, ALPN, client-certificate policy, and
-`tlsClientError` telemetry the same way you would for a Node `tls.Server`.
-Kernel TLS/offload is not part of this path.
+### Mutual TLS
+
+For mutual TLS, use a build with the [client certificate fixes](../CHANGELOG.md#unreleased).
+Define `clientAuth` after importing `fs` and before creating the TLS server
+above. Load the CA that issued your client certificates.
+
+```js
+const clientAuth = {
+  ca: fs.readFileSync('/etc/ferrings/client-ca.pem'),
+  requestCert: true,
+  rejectUnauthorized: true
+};
+```
+
+Spread `...clientAuth` into the options passed to `createTlsServer`.
+[Node's TLS server](https://nodejs.org/api/tls.html#tlscreateserveroptions-secureconnectionlistener)
+checks the certificate before passing the socket to your listener.
+
+- A trusted client should reach `secureConnection` with `socket.authorized === true`.
+- Clients without a certificate or with an untrusted certificate should
+  trigger `tlsClientError` and receive no application data.
+- A TCP client that never starts TLS should time out and release its socket.
+  Check `server.info().activeConnections` for TCP connections including handshakes.
+  The TLS facade's `connections()` and `getConnections()` count only established TLS sockets.
 
 ## Benchmarking A Host
 
@@ -155,6 +222,27 @@ npm run bench:syscalls
 Watch throughput and server syscalls per completed connection. Tail latency is
 sensitive to JavaScript callback work, payload size, queue depth, CPU governor,
 kernel, and whether traffic uses loopback or a real NIC path.
+
+### Persistent connections
+
+Run the [persistent benchmark](../benchmark/persistent.js) from the checkout
+after `npm run build`. It checks one byte per reply with one request in flight.
+Set `IDLE` to the number of additional open connections. The client and server
+run in one process, so allow two file descriptors per connection plus room
+for the listener, ring and Node runtime.
+
+```bash
+ulimit -n
+IDLE=0 REQUESTS=100000 node benchmark/persistent.js
+IDLE=8192 REQUESTS=100000 node benchmark/persistent.js
+```
+
+The script prints JSON after 2,000 warmup replies and fails on a mismatched
+reply or a queue drop. To compare revisions, build each in its own checkout
+and run the same script with `BINDING` set to the absolute path of each
+release `.node` file in turn. For the [README results](../README.md#persistent-tcp-connections)
+we prefixed `node` with `taskset -c 4,5` and took the median of five runs
+per build and idle count. Choose CPUs available to your process.
 
 ## ZCRX Validation
 

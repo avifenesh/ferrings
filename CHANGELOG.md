@@ -6,6 +6,36 @@ This project follows semver for published npm package versions while it is in th
 `0.x` line: patch releases are intended to be safe updates, and minor releases
 may adjust APIs, defaults, or packaging.
 
+## Unreleased
+
+### Added
+
+- `writev()` and `endv()` on TCP connections and `sendv()` on
+  `UringTcpServer` combine several parts into one queued payload.
+- `halfCloseTimeoutMs` controls how long a TCP worker waits for a reply
+  after a peer ends its write side. The default is 500 ms. Each nonempty
+  write queued during that window restarts it. Set it to zero to skip the
+  wait. `info().halfCloseTimeouts` counts expirations.
+- `benchmark/persistent.js` measures one active connection with idle peers.
+
+### Changed
+
+- Half-close timers use elapsed time and track only pending replies.
+  Unrelated traffic no longer consumes a client's reply window.
+- `createTlsServer` uses Node's TLS server for client certificate checks.
+  `connections()` and `getConnections()` count established TLS sockets.
+  Use `info().activeConnections` to include handshakes in progress.
+
+### Fixed
+
+- Short TCP writes resume at the unsent byte before the next chunk or FIN.
+  A peer can half-close before or between parts of a reply.
+- Handshake timeouts release the underlying connection. Restarted servers
+  ignore callbacks from the previous instance.
+- Shutdown reclaims accepted sockets even when the completion queue
+  overflows. The worker waits for terminal send completions and keeps
+  unconfirmed buffers out of reuse on failure.
+
 ## 0.2.50 - 2026-12-04
 
 - Moved the npm packages to the `@avifen` scope. From this release the root

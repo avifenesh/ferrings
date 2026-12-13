@@ -12,11 +12,18 @@ Use it when a Linux Node service is spending real time in the socket path. Accep
 
 The broadly deployable path is multishot accept/recv plus provided buffer rings. ZCRX is implemented as a gated receive fast path for capable hosts; it is not required for the benchmarked wins below. Treat ZCRX hardware receive as untested for production until your target host passes the `ZCRX Hardware Certification` workflow or the equivalent `doctor --require-zcrx` plus routed traffic-smoke commands.
 
+**Using ferrings 0.2.50 from npm?** The [quick start](#quick-start) works with that release.
+The [multi-part writes](#multi-part-writes), half-close timer and TLS client
+certificate fixes landed after 0.2.50. [Build from source](#build-from-source)
+to use them. See the [changelog](CHANGELOG.md#unreleased) for upgrade notes.
+
 ## Benchmarks
+
+### Released transport
 
 `@avifen/ferrings@0.2.50` ships the transport measured below as release 0.2.49. On Node `v26.4.0` it reached **2.51x** Node `http` throughput, **2.34x** Node `net` throughput on the native TCP path, **2.00x** throughput through the Node-style TCP facade, **2.02x** with facade batch sends, and **37-57% fewer server syscalls per completed connection** on the same host.
 
-Benchmarks are first because this package exists to remove measurable overhead from high-concurrency Node networking. These are default-transport results: multishot accept/recv plus provided buffer rings, with ZCRX disabled. They do not require specialized NIC receive support.
+The release benchmark used multishot accept and receive with provided buffer rings. ZCRX was disabled.
 
 Measured on 2026-06-29 with release 0.2.49 and carried over with `@avifen/ferrings@0.2.50`, which changes dependencies and the npm scope with no transport behavior change. Setup: Node `v26.4.0`, npm `11.17.0`, Rust `1.96.0`, Linux `7.0.0-27-generic`, Intel Core Ultra 9 275HX, loopback traffic, 5,000 completed requests per case, `strace -f -c`, and an 8 MiB locked-memory limit. Absolute numbers are machine-specific; rerun this on the machine class you plan to deploy.
 
@@ -40,7 +47,8 @@ Detailed latency and syscall data from the same run:
 
 The ferrings server info for this run reported `multishotAccept: true`, `multishotRecv: true`, `providedBufferRing: true`, and `zeroCopyReceive: false`.
 
-Reproduce the README run:
+To repeat this workload, build the release you want to measure first.
+The table above used the 0.2.49 binding.
 
 ```bash
 REQUESTS=5000 CONCURRENCY=64 QUEUE_DEPTH=64 BUFFER_COUNT=512 BUFFER_SIZE=2048 \
@@ -50,6 +58,29 @@ npm run bench:syscalls
 ```
 
 Watch throughput, server syscalls per completed connection, and tail latency together. In this one-host loopback run ferrings improved TCP p50/p95 across the listed TCP paths; TCP p99 was higher across the TCP echo cases while HTTP p99 was lower. Payload size, kernel, NIC path, CPU governor, queue settings, and JavaScript callback work can change that balance.
+
+### Persistent TCP connections
+
+With 8,192 idle sockets and one active client, median throughput rose
+**9.7%**. The worker previously scanned every connection on each pass to
+find half-closed sockets. It now checks only pending reply deadlines.
+
+| Idle connections | [`c99f793`](https://github.com/avifenesh/ferrings/commit/c99f793) replies/s | [`4a832ea`](https://github.com/avifenesh/ferrings/commit/4a832ea) replies/s | Change |
+| ---: | ---: | ---: | ---: |
+| 0 | 64,975 | 65,767 | +1.2% |
+| 8,192 | 59,512 | 65,281 | +9.7% |
+
+The table shows medians of five runs per source build on 2026-12-13.
+One client sent one byte at a time over loopback and checked every reply
+before sending again. Each run included 2,000 warmups and 100,000 measured replies. The
+comparison covers all changes between the commits. With 8,192 idle peers,
+the five runs ranged from 57,201 to 60,126 replies/s before the changes
+and 64,341 to 92,017 after. With no idle peers, the difference was within
+run-to-run variation.
+
+The host used an Intel Core Ultra 9 275HX, Linux `7.0.0-48-generic`, Node
+`26.12.0`, npm `11.20.0` and Rust `1.97.1`, with the process pinned to CPUs
+4 and 5. [Repeat the test on your host](docs/production.md#persistent-connections).
 
 ## Where It Fits
 
@@ -68,17 +99,13 @@ npm install @avifen/ferrings
 
 The npm package is `@avifen/ferrings` from 0.2.50, with native packages under `@avifen/ferrings-linux-*`. The unscoped `ferrings` packages stay at 0.2.49. The `ferrings` command name is unchanged.
 
-CommonJS and ESM named imports are both supported:
-
-```js
-const { createTcpServer } = require('@avifen/ferrings');
-// or
-import { createTcpServer } from '@avifen/ferrings';
-```
+Use `const { createTcpServer } = require('@avifen/ferrings')` in CommonJS
+or `import { createTcpServer } from '@avifen/ferrings'` in ESM.
 
 ## Quick Start
 
-Create `quickstart.js`:
+Save this fixed-length echo example as `quickstart.cjs`. The server waits
+for all five request bytes, even when TCP splits them across reads.
 
 ```js
 'use strict';
@@ -86,44 +113,49 @@ Create `quickstart.js`:
 const net = require('node:net');
 const { createTcpServer } = require('@avifen/ferrings');
 
-const server = createTcpServer(
-  {
-    host: '127.0.0.1',
-    port: 0,
-    backlog: 1024,
-    useRecvBundle: true,
-    useZeroCopySend: true
-  },
-  (connection) => {
-    connection.on('data', (data) => {
-      connection.end(Buffer.concat([Buffer.from('echo:'), data]));
-    });
-  }
-);
+const request = Buffer.from('hello');
+const server = createTcpServer((connection) => {
+  const parts = [Buffer.from('echo:')];
+  let received = 0;
+  connection.on('data', (data) => {
+    received += data.length;
+    if (received > request.length) return connection.destroy();
+    parts.push(data);
+    if (received === request.length) connection.end(Buffer.concat(parts));
+  });
+});
 
-server.listen((info) => {
-  const client = net.createConnection({ host: info.host, port: info.port }, () => {
-    client.write('hello');
-  });
-
-  let body = Buffer.alloc(0);
-  client.on('data', (chunk) => {
-    body = Buffer.concat([body, chunk]);
-  });
-  client.on('end', () => {
-    console.log(body.toString('utf8'));
-    server.close();
-  });
+server.listen(0, '127.0.0.1', ({ host, port }) => {
+  const client = net.createConnection({ host, port }, () => client.write(request));
+  let reply = '';
+  client.setEncoding('utf8');
+  client.on('data', (chunk) => { reply += chunk; });
+  client.on('end', () => console.log(reply));
+  client.on('close', () => server.close());
 });
 ```
 
 Run it:
 
 ```bash
-node quickstart.js
+node quickstart.cjs
 ```
 
 It prints `echo:hello`. Your application stays in ordinary JavaScript callbacks while ferrings handles accept, receive, send, shutdown, and buffer management on the native worker.
+
+### Build from source
+
+From a Linux checkout with Node.js 26, npm and stable Rust installed, run
+
+```bash
+npm ci --omit=optional
+npm run build
+node -e "const f = require('.'); console.log(typeof new f.UringTcpServer().sendv)"
+```
+
+The last command prints `function`. In scripts saved in the checkout root,
+use `require('.')` to load the local build. An installed app normally needs
+its matching optional native package. The build above compiles it locally.
 
 ## Supported Targets
 
@@ -172,7 +204,7 @@ ZCRX is not required to use ferrings. It is an implemented receive path for capa
 const { createTcpServer } = require('@avifen/ferrings');
 
 const server = createTcpServer((connection) => {
-  connection.on('data', (data) => connection.end(data));
+  connection.once('data', (data) => connection.end(data));
 });
 
 server.listen(0, '127.0.0.1', (info) => {
@@ -182,18 +214,41 @@ server.listen(0, '127.0.0.1', (info) => {
 
 Use this for the most familiar server shape. The facade exposes `connection`, `data`, `close`, `write()`, `end()`, `destroy()`, `address()`, and `getConnections()`.
 
-For a response with multiple parts on one connection, use
-`connection.writev([header, payload])` or `connection.endv([header, payload])`.
-Both take strings, Buffers and Uint8Array views. The native worker receives
-one contiguous payload per call, so the parts share a single send queue slot.
-The input bytes are copied before the call returns. The native binding
-combines the chunks during that copy.
+### Multi-part writes
 
-`writev([])` is a no-op. `endv([])` requests a close. As with `write()`, a
-true return value means the command was accepted. Check `info().sendQueueDrops`
-for later per-connection overflow. The raw equivalent is
-`server.sendv(connectionId, buffers, closeAfterSend)`, where `buffers` is an
-array of Buffers and `closeAfterSend` defaults to false.
+On a [source build](#build-from-source), send a header and body on one
+connection with `writev(parts)`. Use `endv(parts)` for the final write.
+This example sends a complete greeting as soon as a client connects.
+
+```js
+const { createTcpServer } = require('.');
+
+const server = createTcpServer((connection) => {
+  const payload = Buffer.from('hello');
+  if (!connection.endv(['length=', String(payload.length), '\n', payload])) {
+    console.warn('Greeting rejected', connection.id);
+  }
+});
+
+server.listen(0, '127.0.0.1', ({ port }) => console.log(port));
+```
+
+| Method | Input | On acceptance |
+| --- | --- | --- |
+| `connection.writev(parts)` | Strings, Buffers or Uint8Array views | Queues one payload and keeps the write side open. |
+| `connection.endv(parts)` | Same as `writev` | Queues the final payload and requests a close after sending. |
+| `server.sendv(id, buffers, closeAfterSend)` | An array of Buffers on a raw `UringTcpServer` | Uses one payload for that ID. The last argument defaults to `false`. |
+
+The binding copies the parts into one buffer before returning. A write
+with at least one byte takes one command and at most one slot in the
+per-connection send backlog. `writev([])` does nothing. `endv([])` requests
+a close. Use `sendBatch()` to target several connections in one call.
+
+A `true` result on a nonempty write means the command entered the worker
+queue. The worker can still drop the payload if the connection's send
+backlog fills. [Monitor both queues](docs/production.md#runtime-counters).
+TCP can split or combine writes across `data` events. Frame messages in
+your application protocol.
 
 ### TLS TCP
 
@@ -207,13 +262,10 @@ const server = createTlsServer(
     cert: fs.readFileSync('server-cert.pem'),
     host: '0.0.0.0',
     port: 8443,
-    ALPNProtocols: ['http/1.1'],
-    handshakeTimeout: 120000,
-    useRecvBundle: true,
-    useZeroCopySend: true
+    handshakeTimeout: 120000
   },
   (socket) => {
-    socket.on('data', (data) => socket.end(data));
+    socket.once('data', (data) => socket.end(data));
   }
 );
 
@@ -224,7 +276,10 @@ server.on('tlsClientError', (error) => {
 server.listen();
 ```
 
-Use this when careful clients need encrypted TCP. TLS is handled by Node's mature `tls.TLSSocket`; ferrings supplies the accepted TCP stream underneath. Top-level ferrings TCP options such as `host`, `port`, `bufferCount`, `useRecvBundle`, and `useZeroCopySend` are accepted next to TLS options. You can also put TCP tuning under `tcp` or `transport` if you want to keep certificate settings separate from transport settings.
+The listener receives a Node `TLSSocket`. Pass TCP options alongside TLS
+options or group them under `tcp` or `transport`. For client certificates,
+use the [source build](#build-from-source) and follow the
+[mutual TLS checks](docs/production.md#mutual-tls).
 
 ### Raw TCP Events
 
@@ -233,9 +288,7 @@ const { UringTcpServer } = require('@avifen/ferrings');
 
 const server = new UringTcpServer({
   host: '127.0.0.1',
-  port: 0,
-  useRecvBundle: true,
-  useZeroCopySend: true
+  port: 0
 });
 
 const info = server.start((event) => {
@@ -321,7 +374,7 @@ Common server options:
 | `bufferCount` | `512` | all servers | Receive buffer slots. |
 | `bufferSize` | `2048` | all servers | Size of each receive buffer. |
 | `maxConnections` | `0` | all servers | `0` means unlimited tracked active connections. |
-| `halfCloseTimeoutMs` | `500` | JS TCP servers, including TLS | Time to finish a reply after the peer ends its write side on a stream that has exchanged data. Set to `0` to skip the wait. Pending sends still drain. |
+| `halfCloseTimeoutMs` | `500` | JS TCP servers, including TLS | Source build only. Time to finish a reply after the peer ends its write side on a stream that has exchanged data. Set to `0` to skip the wait. Pending sends still drain. |
 | `idleTimeoutMs` | `0` | all servers | `0` disables native idle eviction. |
 | `tcpNoDelay` | `true` | all servers | Applies `TCP_NODELAY` to accepted sockets. |
 | `reusePort` | `false` | all servers | Applies `SO_REUSEPORT` before bind. |
@@ -338,21 +391,24 @@ Common server options:
 `handshakeTimeout`, plus the ferrings TCP options above. It emits
 `secureConnection`, `tlsClientError`, `clientError`, `listening`, and `close`.
 
-Node handles the TLS handshake and client certificate checks. To require a
-trusted client certificate, set `requestCert: true`, `rejectUnauthorized: true`
-and supply the client CA in `ca`. The TLS server's `connections()` and
-`getConnections()` count established TLS sockets. Use `info().activeConnections`
-to include TCP connections still negotiating TLS.
+On the source build, Node's TLS server handles the handshake and checks
+client certificates. To require a trusted certificate, set
+`requestCert: true` and `rejectUnauthorized: true`, then supply the client CA in `ca`.
+The TLS server's `connections()` and `getConnections()` count established
+TLS sockets. Use `server.info().activeConnections` to include TCP
+connections still negotiating TLS.
 
-`info().halfCloseTimeouts` counts expired reply windows. The deadline uses
-elapsed time even when other clients are busy. During that window, each
-nonempty queued write restarts the timer. This also applies if the peer
-ends its write side after receiving part of the reply. Use an explicit
-close to drain the queued bytes without waiting for the timer. A shorter `idleTimeoutMs`
-can still close an idle connection first. Use `end(data)` or
-`sendBatchAndClose()` for a final response that must drain before close.
+### Half-closed TCP connections
 
-TCP queue options:
+On the source build, `server.info().halfCloseTimeouts` counts expired
+reply windows. After the peer sends FIN, each nonempty write the worker queues
+restarts the timer. This works even if the peer sends FIN after receiving
+the first part of a reply. A shorter `idleTimeoutMs` can close an idle
+connection first. Use `connection.end()` or `connection.endv()` to finish
+without waiting for expiry. [Server shutdown](docs/production.md#shutdown-and-restarts)
+has separate limits.
+
+### TCP queue options
 
 | Option | Default | Purpose |
 | --- | ---: | --- |
@@ -368,7 +424,7 @@ TCP queue options:
 `server.info()` returns `ServerInfo` with bind details, active configuration,
 fast-path flags, queue-drop counters, byte counters, and ZCRX counters. Runtime
 counters such as `acceptedConnections`, `bytesReceived`, `bytesSent`,
-`recvBufferStarvations`, `eventQueueDrops`, `sendQueueDrops`,
+`recvBufferStarvations`, `commandQueueDrops`, `eventQueueDrops`, `sendQueueDrops`,
 `zeroCopySendRequests`, `zcrxPackets`, and `zcrxBytes` are JavaScript `number`
 values backed by 64-bit native atomics and clamp only at
 `Number.MAX_SAFE_INTEGER`.
@@ -435,10 +491,11 @@ Benchmark entrypoints:
 - [`benchmark/compare.js`](benchmark/compare.js) compares Node HTTP with `UringHttpServer`.
 - `npm run bench:quick` runs a compact HTTP, TCP, and syscall benchmark bundle.
 - [`benchmark/tcp-echo.js`](benchmark/tcp-echo.js) compares Node TCP, the ferrings TCP facade, raw TCP, native echo, recv-bundle, and zero-copy-send variants when available.
+- [`benchmark/persistent.js`](benchmark/persistent.js) measures one active TCP connection with `IDLE` parked clients. It prints JSON to stdout.
 - [`benchmark/high-concurrency.js`](benchmark/high-concurrency.js) runs HTTP and TCP cases with higher concurrency defaults.
 - [`benchmark/syscalls.js`](benchmark/syscalls.js) uses `strace -f -c` when installed to report server-side syscalls per completed connection.
 
-Set `REPORT_PATH=artifacts/<name>.json` to keep machine-readable reports. Useful knobs include `DURATION_MS`, `REQUESTS`, `CONCURRENCY`, `QUEUE_DEPTH`, `BUFFER_COUNT`, `BUFFER_SIZE`, `CASES`, and `SYSCALL_CASES`. If you raise `BUFFER_COUNT`, `QUEUE_DEPTH`, or fixed send-buffer counts, raise `ulimit -l` / `RLIMIT_MEMLOCK` too.
+For runners that support it, set `REPORT_PATH=artifacts/<name>.json` to keep machine-readable reports. Useful knobs include `DURATION_MS`, `REQUESTS`, `CONCURRENCY`, `QUEUE_DEPTH`, `BUFFER_COUNT`, `BUFFER_SIZE`, `CASES`, and `SYSCALL_CASES`. If you raise `BUFFER_COUNT`, `QUEUE_DEPTH`, or fixed send-buffer counts, raise `ulimit -l` / `RLIMIT_MEMLOCK` too.
 
 ## Packages
 
