@@ -1382,7 +1382,7 @@ struct TcpConnection {
     id: u32,
     recv_active: bool,
     close_after_send: bool,
-    data_event_pending: bool,
+    exchanged_data: bool,
     half_close_deadline: Option<Instant>,
     send_queue: VecDeque<TcpPendingSend>,
     active_send: Option<TcpPendingSend>,
@@ -4542,7 +4542,7 @@ fn queue_tcp_command_send<C: cqueue::EntryMarker>(
     }
     let queued = queue_tcp_send(ring, fd, connection, data, send_context)?;
     if queued {
-        connection.data_event_pending = false;
+        connection.exchanged_data = true;
         connection.last_activity = Instant::now();
         // A write is not a final reply. Keep the FIN window open for the
         // next part. Explicit close commands below cancel the deadline.
@@ -4573,7 +4573,7 @@ fn defer_tcp_recv_shutdown(fd: RawFd, state: &mut TcpWorkerState) -> bool {
         return false;
     };
     connection.recv_active = false;
-    if (connection.data_event_pending || connection.active_send.is_some())
+    if connection.exchanged_data
         && !connection.close_after_send
         && !state.half_close_timeout.is_zero()
     {
@@ -4887,7 +4887,7 @@ fn handle_tcp_accept<C: cqueue::EntryMarker>(
                     id: connection_id,
                     recv_active: true,
                     close_after_send: false,
-                    data_event_pending: false,
+                    exchanged_data: false,
                     half_close_deadline: None,
                     send_queue: VecDeque::new(),
                     active_send: None,
@@ -4950,7 +4950,7 @@ fn handle_tcp_zcrx_accept(
                     id: connection_id,
                     recv_active: true,
                     close_after_send: false,
-                    data_event_pending: false,
+                    exchanged_data: false,
                     half_close_deadline: None,
                     send_queue: VecDeque::new(),
                     active_send: None,
@@ -5162,7 +5162,7 @@ fn handle_tcp_zcrx_recv(
         data: Some(Buffer::from(data)),
     })?;
     if let Some(connection) = context.state.connections.get_mut(&fd) {
-        connection.data_event_pending = true;
+        connection.exchanged_data = true;
     }
 
     if !cqueue::more(cqe.flags()) {
@@ -5359,7 +5359,7 @@ fn handle_tcp_recv<C: cqueue::EntryMarker>(
             data: Some(Buffer::from(data)),
         })?;
         if let Some(connection) = context.state.connections.get_mut(&fd) {
-            connection.data_event_pending = true;
+            connection.exchanged_data = true;
         }
     }
 

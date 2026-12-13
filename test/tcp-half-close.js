@@ -115,6 +115,28 @@ async function withServer(options, start) {
   );
   assert.equal(multipart, 'head:body');
 
+  // FIN may also arrive after the header has already reached the peer.
+  const lateFin = new UringTcpServer({ halfCloseTimeoutMs: 1000 });
+  const info = lateFin.start(({ eventType, connectionId }) => {
+    if (eventType !== 'data') return;
+    lateFin.send(connectionId, Buffer.from('head:'));
+    setTimeout(() => lateFin.sendv(connectionId, [Buffer.from('body')], true), 75);
+  });
+  const peer = net.connect(info.port, '127.0.0.1', () => peer.write('ping'));
+  peer.setTimeout(2000, () => peer.destroy(new Error('late FIN timeout')));
+  try {
+    const chunks = [];
+    for await (const data of peer) {
+      if (chunks.length === 0) peer.end();
+      chunks.push(data);
+    }
+    assert.equal(Buffer.concat(chunks).toString(), 'head:body');
+    assert.equal(lateFin.info().halfCloseTimeouts, 0);
+  } finally {
+    peer.destroy();
+    lateFin.stop();
+  }
+
   const expired = await withServer({ halfCloseTimeoutMs: 30 }, (server) => {
     const info = server.start(() => {});
     assert.equal(info.halfCloseTimeoutMs, 30);
