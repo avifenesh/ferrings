@@ -1257,15 +1257,46 @@ impl<C: cqueue::EntryMarker> WorkerRing<C> {
 impl<C: cqueue::EntryMarker> Drop for WorkerRing<C> {
     fn drop(&mut self) {
         self.stop_accepting();
-        let _ = self.ring.submitter().register_sync_cancel(
-            Some(Timespec::from(Duration::from_millis(100))),
-            types::CancelBuilder::any(),
-        );
-        // A fallible handler may have exited partway through a batch. The CQ
-        // may also have received accepts since we collected that batch.
-        for entry in self.pending.drain(..).chain(self.ring.completion()) {
-            let entry: cqueue::Entry = entry.into();
-            close_unclaimed_accept(entry.user_data(), entry.result());
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let mut cancel = true;
+        loop {
+            if cancel {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let result = self.ring.submitter().register_sync_cancel(
+                    Some(Timespec::from(remaining)),
+                    types::CancelBuilder::any().all(),
+                );
+                // ENOENT means there was nothing left to cancel. Older
+                // kernels may lack sync cancellation entirely.
+                cancel = matches!(result, Err(ref error) if matches!(
+                    error.raw_os_error(), Some(libc::EINTR | libc::ETIME | libc::EAGAIN | libc::EBUSY)
+                ));
+            }
+            // A handler may exit mid-batch. Further accepts can also be on
+            // the kernel overflow list behind a full completion queue.
+            for entry in self.pending.drain(..).chain(self.ring.completion()) {
+                let entry: cqueue::Entry = entry.into();
+                close_unclaimed_accept(entry.user_data(), entry.result());
+            }
+            if (!cancel && !self.ring.submission().cq_overflow()) || Instant::now() >= deadline {
+                break;
+            }
+            // SAFETY: GETEVENTS with min_complete=0 and no signal mask
+            // flushes overflow without waiting. Submit zero entries because
+            // any leftover SQEs may refer to descriptors already closed.
+            let flushed = unsafe {
+                self.ring.submitter().enter::<libc::sigset_t>(
+                    0,
+                    0,
+                    io_uring::EnterFlags::GETEVENTS.bits(),
+                    None,
+                )
+            };
+            if let Err(error) = flushed {
+                if !matches!(error.raw_os_error(), Some(libc::EINTR | libc::EBUSY)) {
+                    break;
+                }
+            }
         }
     }
 }
@@ -6937,6 +6968,32 @@ mod tests {
         // SAFETY: TestSqePrefix mirrors the SQE prefix fields asserted by these
         // tests, and the reference only lives as long as the source entry.
         unsafe { &*(entry as *const squeue::Entry).cast::<TestSqePrefix>() }
+    }
+
+    #[test]
+    fn shutdown_closes_accepts_behind_a_full_completion_queue() {
+        use std::io::Read;
+        use std::net::TcpStream;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let fd = listener.as_raw_fd();
+        let mut worker = WorkerRing::new(IoUring::new(2).unwrap(), fd);
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        // Fill the CQ without consuming entries. The next accept installs a
+        // descriptor, but its completion can only become visible after a drain.
+        let capacity = worker.ring.completion().capacity();
+        for _ in 0..capacity {
+            push_entry(&mut worker.ring, opcode::Nop::new().build()).unwrap();
+        }
+        worker.ring.submit_and_wait(capacity).unwrap();
+        let entry = opcode::Accept::new(types::Fd(fd), std::ptr::null_mut(), std::ptr::null_mut())
+            .build()
+            .user_data(pack_user_data(OP_ACCEPT, fd));
+        push_entry(&mut worker.ring, entry).unwrap();
+        worker.ring.submit().unwrap();
+        assert!(worker.ring.submission().cq_overflow());
+        drop(worker);
+        peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        assert_eq!(peer.read_to_end(&mut Vec::new()).unwrap(), 0);
     }
 
     fn test_server_info() -> ServerInfo {
