@@ -1274,11 +1274,18 @@ impl<C: cqueue::EntryMarker> Drop for WorkerRing<C> {
             }
             // A handler may exit mid-batch. Further accepts can also be on
             // the kernel overflow list behind a full completion queue.
+            let mut drained = false;
             for entry in self.pending.drain(..).chain(self.ring.completion()) {
+                drained = true;
                 let entry: cqueue::Entry = entry.into();
                 close_unclaimed_accept(entry.user_data(), entry.result());
             }
-            if (!cancel && !self.ring.submission().cq_overflow()) || Instant::now() >= deadline {
+            // Bound cancellation retries and stalled flushes. A scheduler
+            // delay must never strand accepted descriptors while the finite
+            // overflow backlog is still making progress.
+            let expired = Instant::now() >= deadline;
+            cancel &= !expired;
+            if !cancel && (!self.ring.submission().cq_overflow() || (expired && !drained)) {
                 break;
             }
             // SAFETY: GETEVENTS with min_complete=0 and no signal mask
