@@ -23,8 +23,8 @@ may adjust APIs, defaults, or packaging.
 - Half-close timers use elapsed time and track only pending replies.
   Unrelated traffic no longer consumes a client's reply window.
 - `createTlsServer` uses Node's TLS server for client certificate checks.
-  `connections()` and `getConnections()` count established TLS sockets.
-  Use `info().activeConnections` to include handshakes in progress.
+  `connections()` lists established TLS sockets and `getConnections(callback)`
+  reports their count. `info().activeConnections` includes pending handshakes.
 
 ### Fixed
 

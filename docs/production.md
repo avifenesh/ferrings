@@ -117,11 +117,12 @@ the remaining TLS sockets. Use a connection's `end()` for a final reply.
 The source build reclaims sockets accepted during shutdown, including
 those waiting behind a full completion queue. If the kernel has yet to
 confirm a send buffer is safe to reuse when the shutdown deadline passes,
-the worker retains that storage until process exit. Investigate memory growth across
-repeated stops with blocked clients.
+the worker retains that storage until process exit. Investigate memory
+growth across repeated stops with blocked clients.
 
-Discard cached connection IDs when restarting. The facade ignores late
-callbacks from the old worker, but a new worker can reuse numeric IDs.
+Discard cached connection IDs when restarting. A new worker can reuse
+numeric IDs. The source build ignores callbacks from an earlier worker.
+With ferrings 0.2.50 from npm, create a fresh server object for each restart.
 
 ## Deployment Defaults
 
@@ -206,7 +207,10 @@ checks the certificate before passing the socket to your listener.
   trigger `tlsClientError` and receive no application data.
 - A TCP client that never starts TLS should time out and release its socket.
   Check `server.info().activeConnections` for TCP connections including handshakes.
-  The TLS facade's `connections()` and `getConnections()` count only established TLS sockets.
+  On the source build, `server.connections()` lists established TLS sockets.
+  Use `server.connections().length` for a snapshot or
+  `server.getConnections((err, count) => console.log(count))` for an
+  asynchronous count.
 
 ## Benchmarking A Host
 

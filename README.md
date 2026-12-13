@@ -72,8 +72,8 @@ find half-closed sockets. It now checks only pending reply deadlines.
 
 The table shows medians of five runs per source build on 2026-12-13.
 One client sent one byte at a time over loopback and checked every reply
-before sending again. Each run included 2,000 warmups and 100,000 measured replies. The
-comparison covers all changes between the commits. With 8,192 idle peers,
+before sending again. Each run included 2,000 warmups and 100,000 measured
+replies. The comparison covers all changes between the commits. With 8,192 idle peers,
 the five runs ranged from 57,201 to 60,126 replies/s before the changes
 and 64,341 to 92,017 after. With no idle peers, the difference was within
 run-to-run variation.
@@ -394,9 +394,10 @@ Common server options:
 On the source build, Node's TLS server handles the handshake and checks
 client certificates. To require a trusted certificate, set
 `requestCert: true` and `rejectUnauthorized: true`, then supply the client CA in `ca`.
-The TLS server's `connections()` and `getConnections()` count established
-TLS sockets. Use `server.info().activeConnections` to include TCP
-connections still negotiating TLS.
+On that build, `server.connections()` returns an array of established TLS
+sockets. `server.getConnections(callback)` passes their count to the
+callback. Use `server.info().activeConnections` to include TCP connections
+still negotiating TLS.
 
 ### Half-closed TCP connections
 
