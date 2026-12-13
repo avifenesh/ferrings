@@ -345,7 +345,9 @@ and supply the client CA in `ca`. The TLS server's `connections()` and
 to include TCP connections still negotiating TLS.
 
 `info().halfCloseTimeouts` counts expired reply windows. The deadline uses
-elapsed time even when other clients are busy. A shorter `idleTimeoutMs`
+elapsed time even when other clients are busy. During that window, each
+nonempty queued write restarts the timer. An explicit close cancels it
+and drains the queued bytes immediately. A shorter `idleTimeoutMs`
 can still close an idle connection first. Use `end(data)` or
 `sendBatchAndClose()` for a final response that must drain before close.
 

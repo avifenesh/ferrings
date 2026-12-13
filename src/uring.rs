@@ -4543,10 +4543,14 @@ fn queue_tcp_command_send<C: cqueue::EntryMarker>(
     let queued = queue_tcp_send(ring, fd, connection, data, send_context)?;
     if queued {
         connection.data_event_pending = false;
-        if let Some(at) = connection.half_close_deadline.take() {
-            state.half_close_deadlines.remove(&(at, fd));
-        }
         connection.last_activity = Instant::now();
+        // A write is not a final reply. Keep the FIN window open for the
+        // next part. Explicit close commands below cancel the deadline.
+        if let Some(at) = connection.half_close_deadline.as_mut() {
+            state.half_close_deadlines.remove(&(*at, fd));
+            *at = connection.last_activity + state.half_close_timeout;
+            state.half_close_deadlines.insert((*at, fd));
+        }
     }
     Ok(queued)
 }
@@ -4569,7 +4573,7 @@ fn defer_tcp_recv_shutdown(fd: RawFd, state: &mut TcpWorkerState) -> bool {
         return false;
     };
     connection.recv_active = false;
-    if connection.data_event_pending
+    if (connection.data_event_pending || connection.active_send.is_some())
         && !connection.close_after_send
         && !state.half_close_timeout.is_zero()
     {

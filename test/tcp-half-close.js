@@ -102,6 +102,19 @@ async function withServer(options, start) {
   );
   assert.equal(delayed, 'delayed');
 
+  // A non-final write is only part of the reply. The first send can
+  // complete while JS is still preparing the rest of the body.
+  const multipart = await withServer({ halfCloseTimeoutMs: 1000 }, (server) =>
+    server.start(({ eventType, connectionId }) => {
+      if (eventType !== 'data') return;
+      setTimeout(() => {
+        server.sendv(connectionId, [Buffer.from('head:')]);
+        setTimeout(() => server.sendAndClose(connectionId, Buffer.from('body')), 30);
+      }, 20);
+    })
+  );
+  assert.equal(multipart, 'head:body');
+
   const expired = await withServer({ halfCloseTimeoutMs: 30 }, (server) => {
     const info = server.start(() => {});
     assert.equal(info.halfCloseTimeoutMs, 30);
