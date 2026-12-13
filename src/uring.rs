@@ -1216,7 +1216,68 @@ struct TcpWorkerRuntime {
     stats: Arc<TransportStats>,
 }
 
+// A successful multishot accept transfers ownership even during shutdown.
+struct AcceptedSocket(RawFd);
+
+impl Drop for AcceptedSocket {
+    fn drop(&mut self) {
+        close_fd(self.0);
+    }
+}
+
+// Created after the worker's buffers and connection state so cancellation and
+// ring teardown happen before their storage is released, including on errors.
+struct WorkerRing<C: cqueue::EntryMarker> {
+    ring: Ring<C>,
+    listen_fd: RawFd,
+    pending: VecDeque<C>,
+}
+
+impl<C: cqueue::EntryMarker> WorkerRing<C> {
+    fn new(ring: Ring<C>, listen_fd: RawFd) -> Self {
+        Self {
+            ring,
+            listen_fd,
+            pending: VecDeque::new(),
+        }
+    }
+
+    fn collect_completions(&mut self) {
+        self.pending.extend(self.ring.completion());
+    }
+
+    fn stop_accepting(&self) {
+        // SAFETY: the worker owns the listener until after this ring is dropped.
+        unsafe {
+            libc::shutdown(self.listen_fd, libc::SHUT_RDWR);
+        }
+    }
+}
+
+impl<C: cqueue::EntryMarker> Drop for WorkerRing<C> {
+    fn drop(&mut self) {
+        self.stop_accepting();
+        let _ = self.ring.submitter().register_sync_cancel(
+            Some(Timespec::from(Duration::from_millis(100))),
+            types::CancelBuilder::any(),
+        );
+        // A fallible handler may have exited partway through a batch. The CQ
+        // may also have received accepts since we collected that batch.
+        for entry in self.pending.drain(..).chain(self.ring.completion()) {
+            let entry: cqueue::Entry = entry.into();
+            close_unclaimed_accept(entry.user_data(), entry.result());
+        }
+    }
+}
+
+fn close_unclaimed_accept(user_data: u64, result: i32) {
+    if unpack_user_data(user_data).0 == OP_ACCEPT && result >= 0 {
+        close_fd(result);
+    }
+}
+
 struct Connection {
+    socket: AcceptedSocket,
     id: u32,
     send_offset: usize,
     send_started: bool,
@@ -1317,6 +1378,7 @@ impl HttpRequestProbe {
 }
 
 struct TcpConnection {
+    socket: AcceptedSocket,
     id: u32,
     recv_active: bool,
     close_after_send: bool,
@@ -3115,7 +3177,7 @@ fn run_worker_zcrx_inner(
     stats: &TransportStats,
 ) -> Result<(), UringError> {
     ensure_zcrx_kernel_security()?;
-    let mut ring = build_zcrx_ring(config.queue_depth)?;
+    let ring = build_zcrx_ring(config.queue_depth)?;
 
     let mut probe = Probe::new();
     ring.submitter().register_probe(&mut probe)?;
@@ -3169,9 +3231,10 @@ fn run_worker_zcrx_inner(
     let mut next_connection_id = 1_u32;
     let mut command_counter = Box::new(0_u64);
 
-    submit_accept_multi(&mut ring, listen_fd)?;
-    submit_command_read(&mut ring, command_event_fd, command_counter.as_mut())?;
-    ring.submit()?;
+    let mut worker = WorkerRing::new(ring, listen_fd);
+    submit_accept_multi(&mut worker.ring, listen_fd)?;
+    submit_command_read(&mut worker.ring, command_event_fd, command_counter.as_mut())?;
+    worker.ring.submit()?;
     if let Some(ready_tx) = ready_tx.take() {
         let _ = ready_tx.send(Ok(WorkerReady {
             provided_buffer_ring: false,
@@ -3190,10 +3253,10 @@ fn run_worker_zcrx_inner(
             stats,
             config.idle_timeout_ms,
         );
-        wait_for_completions(&ring)?;
+        wait_for_completions(&worker.ring)?;
 
-        let completions: Vec<_> = ring.completion().collect();
-        for cqe in completions {
+        worker.collect_completions();
+        while let Some(cqe) = worker.pending.pop_front() {
             if cqe.flags() & IORING_CQE_F_SKIP != 0 {
                 continue;
             }
@@ -3213,7 +3276,7 @@ fn run_worker_zcrx_inner(
                         stats,
                     };
                     handle_zcrx_accept(
-                        &mut ring,
+                        &mut worker.ring,
                         listen_fd,
                         cqe.result(),
                         cqe.flags(),
@@ -3241,7 +3304,7 @@ fn run_worker_zcrx_inner(
                         registered_send_buffer,
                         buffer_size: zcrx_rx_buffer_size,
                     };
-                    handle_zcrx_recv(&mut ring, fd, connection_id, &cqe, &mut recv_context)?;
+                    handle_zcrx_recv(&mut worker.ring, fd, connection_id, &cqe, &mut recv_context)?;
                 }
                 OP_SEND if !cqueue::notif(cqe.flags()) => {
                     let connection_id = unpack_connection_id(token);
@@ -3257,7 +3320,7 @@ fn run_worker_zcrx_inner(
                         registered_send_buffer,
                     };
                     handle_send(
-                        &mut ring,
+                        &mut worker.ring,
                         fd,
                         connection_id,
                         cqe.result(),
@@ -3271,21 +3334,25 @@ fn run_worker_zcrx_inner(
                     handle_command_completion(cqe.result())?;
                     *command_counter = 0;
                     if !shutdown.load(Ordering::Acquire) {
-                        submit_command_read(&mut ring, command_event_fd, command_counter.as_mut())?;
+                        submit_command_read(
+                            &mut worker.ring,
+                            command_event_fd,
+                            command_counter.as_mut(),
+                        )?;
                     }
                 }
                 _ => {}
             }
         }
 
-        ring.submit()?;
+        worker.ring.submit()?;
     }
 
     for fd in connections.keys().copied().collect::<Vec<_>>() {
         close_connection(fd, &mut connections, &mut id_to_fd, stats);
     }
     if registered_send_buffer {
-        let _ = ring.submitter().unregister_buffers();
+        let _ = worker.ring.submitter().unregister_buffers();
     }
     Ok(())
 }
@@ -3345,9 +3412,10 @@ fn run_worker_inner(
     let mut next_connection_id = 1_u32;
     let mut command_counter = Box::new(0_u64);
 
-    submit_accept_multi(&mut ring, listen_fd)?;
-    submit_command_read(&mut ring, command_event_fd, command_counter.as_mut())?;
-    ring.submit()?;
+    let mut worker = WorkerRing::new(ring, listen_fd);
+    submit_accept_multi(&mut worker.ring, listen_fd)?;
+    submit_command_read(&mut worker.ring, command_event_fd, command_counter.as_mut())?;
+    worker.ring.submit()?;
     if let Some(ready_tx) = ready_tx.take() {
         let _ = ready_tx.send(Ok(WorkerReady {
             provided_buffer_ring,
@@ -3366,21 +3434,12 @@ fn run_worker_inner(
             stats,
             config.idle_timeout_ms,
         );
-        wait_for_completions(&ring)?;
+        wait_for_completions(&worker.ring)?;
 
-        let completions: Vec<_> = ring
-            .completion()
-            .map(|cqe| {
-                (
-                    cqe.user_data(),
-                    cqe.result(),
-                    cqe.flags(),
-                    cqueue::notif(cqe.flags()),
-                )
-            })
-            .collect();
-
-        for (user_data, result, flags, is_notification) in completions {
+        worker.collect_completions();
+        while let Some(cqe) = worker.pending.pop_front() {
+            let (user_data, result, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
+            let is_notification = cqueue::notif(flags);
             let (op, token) = unpack_user_data(user_data);
             match op {
                 OP_ACCEPT => {
@@ -3396,7 +3455,13 @@ fn run_worker_inner(
                         socket_send_buffer_size: config.socket_send_buffer_size,
                         stats,
                     };
-                    handle_accept(&mut ring, listen_fd, result, flags, &mut accept_context)?;
+                    handle_accept(
+                        &mut worker.ring,
+                        listen_fd,
+                        result,
+                        flags,
+                        &mut accept_context,
+                    )?;
                 }
                 OP_RECV => {
                     let connection_id = unpack_connection_id(token);
@@ -3404,7 +3469,7 @@ fn run_worker_inner(
                         if result > 0 {
                             if let Some(bid) = cqueue::buffer_select(flags) {
                                 buffers.discard_recv(
-                                    &mut ring,
+                                    &mut worker.ring,
                                     bid,
                                     result as usize,
                                     use_recv_bundle,
@@ -3426,7 +3491,7 @@ fn run_worker_inner(
                         buffer_size: config.buffer_size,
                     };
                     handle_recv(
-                        &mut ring,
+                        &mut worker.ring,
                         fd,
                         connection_id,
                         result,
@@ -3448,7 +3513,13 @@ fn run_worker_inner(
                             use_zero_copy_send: config.use_zero_copy_send,
                             registered_send_buffer,
                         };
-                        handle_send(&mut ring, fd, connection_id, result, &mut send_context)?;
+                        handle_send(
+                            &mut worker.ring,
+                            fd,
+                            connection_id,
+                            result,
+                            &mut send_context,
+                        )?;
                     } else {
                         stats.record_zero_copy_send_notification(result);
                     }
@@ -3460,23 +3531,27 @@ fn run_worker_inner(
                     handle_command_completion(result)?;
                     *command_counter = 0;
                     if !shutdown.load(Ordering::Acquire) {
-                        submit_command_read(&mut ring, command_event_fd, command_counter.as_mut())?;
+                        submit_command_read(
+                            &mut worker.ring,
+                            command_event_fd,
+                            command_counter.as_mut(),
+                        )?;
                     }
                 }
                 _ => {}
             }
         }
 
-        ring.submit()?;
+        worker.ring.submit()?;
     }
 
     for fd in connections.keys().copied().collect::<Vec<_>>() {
         close_connection(fd, &mut connections, &mut id_to_fd, stats);
     }
     if registered_send_buffer {
-        let _ = ring.submitter().unregister_buffers();
+        let _ = worker.ring.submitter().unregister_buffers();
     }
-    buffers.unregister(&ring);
+    buffers.unregister(&worker.ring);
     Ok(())
 }
 
@@ -3489,7 +3564,7 @@ fn run_tcp_echo_zcrx_worker_inner(
     stats: &TransportStats,
 ) -> Result<(), UringError> {
     ensure_zcrx_kernel_security()?;
-    let mut ring = build_zcrx_ring(config.queue_depth)?;
+    let ring = build_zcrx_ring(config.queue_depth)?;
 
     let mut probe = Probe::new();
     ring.submitter().register_probe(&mut probe)?;
@@ -3544,9 +3619,10 @@ fn run_tcp_echo_zcrx_worker_inner(
     let mut event_emitter = TcpEventEmitter::none();
     let mut command_counter = Box::new(0_u64);
 
-    submit_accept_multi(&mut ring, listen_fd)?;
-    submit_command_read(&mut ring, command_event_fd, command_counter.as_mut())?;
-    ring.submit()?;
+    let mut worker = WorkerRing::new(ring, listen_fd);
+    submit_accept_multi(&mut worker.ring, listen_fd)?;
+    submit_command_read(&mut worker.ring, command_event_fd, command_counter.as_mut())?;
+    worker.ring.submit()?;
     if let Some(ready_tx) = ready_tx.take() {
         let _ = ready_tx.send(Ok(WorkerReady {
             provided_buffer_ring: false,
@@ -3567,10 +3643,10 @@ fn run_tcp_echo_zcrx_worker_inner(
             stats,
             config.idle_timeout_ms,
         )?;
-        wait_for_completions(&ring)?;
+        wait_for_completions(&worker.ring)?;
 
-        let completions: Vec<_> = ring.completion().collect();
-        for cqe in completions {
+        worker.collect_completions();
+        while let Some(cqe) = worker.pending.pop_front() {
             if cqe.flags() & IORING_CQE_F_SKIP != 0 {
                 continue;
             }
@@ -3589,7 +3665,7 @@ fn run_tcp_echo_zcrx_worker_inner(
                         stats,
                     };
                     handle_tcp_zcrx_accept(
-                        &mut ring,
+                        &mut worker.ring,
                         listen_fd,
                         cqe.result(),
                         cqe.flags(),
@@ -3618,7 +3694,7 @@ fn run_tcp_echo_zcrx_worker_inner(
                         use_zero_copy_send,
                     };
                     handle_tcp_echo_zcrx_recv(
-                        &mut ring,
+                        &mut worker.ring,
                         fd,
                         connection_id,
                         &cqe,
@@ -3638,7 +3714,7 @@ fn run_tcp_echo_zcrx_worker_inner(
                         stats,
                     };
                     handle_tcp_send(
-                        &mut ring,
+                        &mut worker.ring,
                         fd,
                         cqe.result(),
                         cqe.flags(),
@@ -3650,18 +3726,23 @@ fn run_tcp_echo_zcrx_worker_inner(
                     handle_command_completion(cqe.result())?;
                     *command_counter = 0;
                     if !shutdown.load(Ordering::Acquire) {
-                        submit_command_read(&mut ring, command_event_fd, command_counter.as_mut())?;
+                        submit_command_read(
+                            &mut worker.ring,
+                            command_event_fd,
+                            command_counter.as_mut(),
+                        )?;
                     }
                 }
                 _ => {}
             }
         }
 
-        ring.submit()?;
+        worker.ring.submit()?;
     }
 
+    worker.stop_accepting();
     drain_tcp_shutdown_sends(
-        &mut ring,
+        &mut worker,
         &mut state,
         &mut event_emitter,
         fixed_send_pool.as_mut(),
@@ -3669,7 +3750,7 @@ fn run_tcp_echo_zcrx_worker_inner(
     )?;
     event_emitter.flush()?;
     if registered_send_buffer {
-        let _ = ring.submitter().unregister_buffers();
+        let _ = worker.ring.submitter().unregister_buffers();
     }
     Ok(())
 }
@@ -3729,9 +3810,10 @@ fn run_tcp_echo_worker_inner(
     let mut event_emitter = TcpEventEmitter::none();
     let mut command_counter = Box::new(0_u64);
 
-    submit_accept_multi(&mut ring, listen_fd)?;
-    submit_command_read(&mut ring, command_event_fd, command_counter.as_mut())?;
-    ring.submit()?;
+    let mut worker = WorkerRing::new(ring, listen_fd);
+    submit_accept_multi(&mut worker.ring, listen_fd)?;
+    submit_command_read(&mut worker.ring, command_event_fd, command_counter.as_mut())?;
+    worker.ring.submit()?;
     if let Some(ready_tx) = ready_tx.take() {
         let _ = ready_tx.send(Ok(WorkerReady {
             provided_buffer_ring,
@@ -3752,14 +3834,11 @@ fn run_tcp_echo_worker_inner(
             stats,
             config.idle_timeout_ms,
         )?;
-        wait_for_completions(&ring)?;
+        wait_for_completions(&worker.ring)?;
 
-        let completions: Vec<_> = ring
-            .completion()
-            .map(|cqe| (cqe.user_data(), cqe.result(), cqe.flags()))
-            .collect();
-
-        for (user_data, result, flags) in completions {
+        worker.collect_completions();
+        while let Some(cqe) = worker.pending.pop_front() {
+            let (user_data, result, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
             let (op, token) = unpack_user_data(user_data);
             match op {
                 OP_ACCEPT => {
@@ -3774,7 +3853,13 @@ fn run_tcp_echo_worker_inner(
                         socket_send_buffer_size: config.socket_send_buffer_size,
                         stats,
                     };
-                    handle_tcp_accept(&mut ring, listen_fd, result, flags, &mut accept_context)?;
+                    handle_tcp_accept(
+                        &mut worker.ring,
+                        listen_fd,
+                        result,
+                        flags,
+                        &mut accept_context,
+                    )?;
                 }
                 OP_RECV => {
                     let connection_id = unpack_connection_id(token);
@@ -3782,7 +3867,7 @@ fn run_tcp_echo_worker_inner(
                         if result > 0 {
                             if let Some(bid) = cqueue::buffer_select(flags) {
                                 buffers.discard_recv(
-                                    &mut ring,
+                                    &mut worker.ring,
                                     bid,
                                     result as usize,
                                     use_recv_bundle,
@@ -3805,7 +3890,7 @@ fn run_tcp_echo_worker_inner(
                         use_zero_copy_send,
                     };
                     handle_tcp_echo_recv(
-                        &mut ring,
+                        &mut worker.ring,
                         fd,
                         connection_id,
                         result,
@@ -3826,7 +3911,7 @@ fn run_tcp_echo_worker_inner(
                         stats,
                     };
                     handle_tcp_send(
-                        &mut ring,
+                        &mut worker.ring,
                         fd,
                         result,
                         flags,
@@ -3841,27 +3926,32 @@ fn run_tcp_echo_worker_inner(
                     handle_command_completion(result)?;
                     *command_counter = 0;
                     if !shutdown.load(Ordering::Acquire) {
-                        submit_command_read(&mut ring, command_event_fd, command_counter.as_mut())?;
+                        submit_command_read(
+                            &mut worker.ring,
+                            command_event_fd,
+                            command_counter.as_mut(),
+                        )?;
                     }
                 }
                 _ => {}
             }
         }
 
-        ring.submit()?;
+        worker.ring.submit()?;
     }
 
+    worker.stop_accepting();
     drain_tcp_shutdown_sends(
-        &mut ring,
+        &mut worker,
         &mut state,
         &mut event_emitter,
         fixed_send_pool.as_mut(),
         stats,
     )?;
     if registered_send_buffer {
-        let _ = ring.submitter().unregister_buffers();
+        let _ = worker.ring.submitter().unregister_buffers();
     }
-    buffers.unregister(&ring);
+    buffers.unregister(&worker.ring);
     Ok(())
 }
 
@@ -3872,7 +3962,7 @@ fn run_tcp_zcrx_worker_inner(
     runtime: &mut TcpWorkerRuntime,
 ) -> Result<(), UringError> {
     ensure_zcrx_kernel_security()?;
-    let mut ring = build_zcrx_ring(config.queue_depth)?;
+    let ring = build_zcrx_ring(config.queue_depth)?;
 
     let mut probe = Probe::new();
     ring.submitter().register_probe(&mut probe)?;
@@ -3939,9 +4029,10 @@ fn run_tcp_zcrx_worker_inner(
         config.event_batch_size,
     );
 
-    submit_accept_multi(&mut ring, listen_fd)?;
-    submit_command_read(&mut ring, command_event_fd, command_counter.as_mut())?;
-    ring.submit()?;
+    let mut worker = WorkerRing::new(ring, listen_fd);
+    submit_accept_multi(&mut worker.ring, listen_fd)?;
+    submit_command_read(&mut worker.ring, command_event_fd, command_counter.as_mut())?;
+    worker.ring.submit()?;
     if let Some(ready_tx) = runtime.ready_tx.take() {
         let _ = ready_tx.send(Ok(WorkerReady {
             provided_buffer_ring: false,
@@ -3961,7 +4052,7 @@ fn run_tcp_zcrx_worker_inner(
             stats: &runtime.stats,
         };
         drain_tcp_commands(
-            &mut ring,
+            &mut worker.ring,
             &runtime.command_rx,
             &mut state,
             &mut event_emitter,
@@ -3982,10 +4073,13 @@ fn run_tcp_zcrx_worker_inner(
             config.idle_timeout_ms,
         )?;
         event_emitter.flush()?;
-        wait_until_completion(&ring, state.half_close_deadlines.first().map(|&(at, _)| at))?;
+        wait_until_completion(
+            &worker.ring,
+            state.half_close_deadlines.first().map(|&(at, _)| at),
+        )?;
 
-        let completions: Vec<_> = ring.completion().collect();
-        for cqe in completions {
+        worker.collect_completions();
+        while let Some(cqe) = worker.pending.pop_front() {
             if cqe.flags() & IORING_CQE_F_SKIP != 0 {
                 continue;
             }
@@ -4004,7 +4098,7 @@ fn run_tcp_zcrx_worker_inner(
                         stats: &runtime.stats,
                     };
                     handle_tcp_zcrx_accept(
-                        &mut ring,
+                        &mut worker.ring,
                         listen_fd,
                         cqe.result(),
                         cqe.flags(),
@@ -4029,7 +4123,13 @@ fn run_tcp_zcrx_worker_inner(
                         buffer_size: zcrx_rx_buffer_size,
                         stats: &runtime.stats,
                     };
-                    handle_tcp_zcrx_recv(&mut ring, fd, connection_id, &cqe, &mut recv_context)?;
+                    handle_tcp_zcrx_recv(
+                        &mut worker.ring,
+                        fd,
+                        connection_id,
+                        &cqe,
+                        &mut recv_context,
+                    )?;
                 }
                 OP_SEND => {
                     let connection_id = unpack_connection_id(token);
@@ -4044,7 +4144,7 @@ fn run_tcp_zcrx_worker_inner(
                         stats: &runtime.stats,
                     };
                     handle_tcp_send(
-                        &mut ring,
+                        &mut worker.ring,
                         fd,
                         cqe.result(),
                         cqe.flags(),
@@ -4067,25 +4167,30 @@ fn run_tcp_zcrx_worker_inner(
                         stats: &runtime.stats,
                     };
                     drain_tcp_commands(
-                        &mut ring,
+                        &mut worker.ring,
                         &runtime.command_rx,
                         &mut state,
                         &mut event_emitter,
                         &mut queue_send_context,
                     )?;
                     event_emitter.flush()?;
-                    submit_command_read(&mut ring, command_event_fd, command_counter.as_mut())?;
+                    submit_command_read(
+                        &mut worker.ring,
+                        command_event_fd,
+                        command_counter.as_mut(),
+                    )?;
                 }
                 _ => {}
             }
         }
 
         event_emitter.flush()?;
-        ring.submit()?;
+        worker.ring.submit()?;
     }
 
+    worker.stop_accepting();
     drain_tcp_shutdown_sends(
-        &mut ring,
+        &mut worker,
         &mut state,
         &mut event_emitter,
         fixed_send_pool.as_mut(),
@@ -4093,7 +4198,7 @@ fn run_tcp_zcrx_worker_inner(
     )?;
     event_emitter.flush()?;
     if registered_send_buffer {
-        let _ = ring.submitter().unregister_buffers();
+        let _ = worker.ring.submitter().unregister_buffers();
     }
     Ok(())
 }
@@ -4156,9 +4261,10 @@ fn run_tcp_worker_inner(
         config.event_batch_size,
     );
 
-    submit_accept_multi(&mut ring, listen_fd)?;
-    submit_command_read(&mut ring, command_event_fd, command_counter.as_mut())?;
-    ring.submit()?;
+    let mut worker = WorkerRing::new(ring, listen_fd);
+    submit_accept_multi(&mut worker.ring, listen_fd)?;
+    submit_command_read(&mut worker.ring, command_event_fd, command_counter.as_mut())?;
+    worker.ring.submit()?;
     if let Some(ready_tx) = runtime.ready_tx.take() {
         let _ = ready_tx.send(Ok(WorkerReady {
             provided_buffer_ring,
@@ -4178,7 +4284,7 @@ fn run_tcp_worker_inner(
             stats: &runtime.stats,
         };
         drain_tcp_commands(
-            &mut ring,
+            &mut worker.ring,
             &runtime.command_rx,
             &mut state,
             &mut event_emitter,
@@ -4199,14 +4305,14 @@ fn run_tcp_worker_inner(
             config.idle_timeout_ms,
         )?;
         event_emitter.flush()?;
-        wait_until_completion(&ring, state.half_close_deadlines.first().map(|&(at, _)| at))?;
+        wait_until_completion(
+            &worker.ring,
+            state.half_close_deadlines.first().map(|&(at, _)| at),
+        )?;
 
-        let completions: Vec<_> = ring
-            .completion()
-            .map(|cqe| (cqe.user_data(), cqe.result(), cqe.flags()))
-            .collect();
-
-        for (user_data, result, flags) in completions {
+        worker.collect_completions();
+        while let Some(cqe) = worker.pending.pop_front() {
+            let (user_data, result, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
             let (op, token) = unpack_user_data(user_data);
             match op {
                 OP_ACCEPT => {
@@ -4221,7 +4327,13 @@ fn run_tcp_worker_inner(
                         socket_send_buffer_size: config.socket_send_buffer_size,
                         stats: &runtime.stats,
                     };
-                    handle_tcp_accept(&mut ring, listen_fd, result, flags, &mut accept_context)?;
+                    handle_tcp_accept(
+                        &mut worker.ring,
+                        listen_fd,
+                        result,
+                        flags,
+                        &mut accept_context,
+                    )?;
                 }
                 OP_RECV => {
                     let connection_id = unpack_connection_id(token);
@@ -4229,7 +4341,7 @@ fn run_tcp_worker_inner(
                         if result > 0 {
                             if let Some(bid) = cqueue::buffer_select(flags) {
                                 buffers.discard_recv(
-                                    &mut ring,
+                                    &mut worker.ring,
                                     bid,
                                     result as usize,
                                     use_recv_bundle,
@@ -4249,7 +4361,7 @@ fn run_tcp_worker_inner(
                         use_recv_bundle,
                     };
                     handle_tcp_recv(
-                        &mut ring,
+                        &mut worker.ring,
                         fd,
                         connection_id,
                         result,
@@ -4270,7 +4382,7 @@ fn run_tcp_worker_inner(
                         stats: &runtime.stats,
                     };
                     handle_tcp_send(
-                        &mut ring,
+                        &mut worker.ring,
                         fd,
                         result,
                         flags,
@@ -4293,14 +4405,18 @@ fn run_tcp_worker_inner(
                         stats: &runtime.stats,
                     };
                     drain_tcp_commands(
-                        &mut ring,
+                        &mut worker.ring,
                         &runtime.command_rx,
                         &mut state,
                         &mut event_emitter,
                         &mut queue_send_context,
                     )?;
                     event_emitter.flush()?;
-                    submit_command_read(&mut ring, command_event_fd, command_counter.as_mut())?;
+                    submit_command_read(
+                        &mut worker.ring,
+                        command_event_fd,
+                        command_counter.as_mut(),
+                    )?;
                 }
                 OP_PROVIDE if result < 0 => {
                     return Err(io::Error::from_raw_os_error(-result).into());
@@ -4310,11 +4426,12 @@ fn run_tcp_worker_inner(
         }
 
         event_emitter.flush()?;
-        ring.submit()?;
+        worker.ring.submit()?;
     }
 
+    worker.stop_accepting();
     drain_tcp_shutdown_sends(
-        &mut ring,
+        &mut worker,
         &mut state,
         &mut event_emitter,
         fixed_send_pool.as_mut(),
@@ -4322,9 +4439,9 @@ fn run_tcp_worker_inner(
     )?;
     event_emitter.flush()?;
     if registered_send_buffer {
-        let _ = ring.submitter().unregister_buffers();
+        let _ = worker.ring.submitter().unregister_buffers();
     }
-    buffers.unregister(&ring);
+    buffers.unregister(&worker.ring);
     Ok(())
 }
 
@@ -4583,7 +4700,7 @@ fn mark_tcp_connection_activity(state: &mut TcpWorkerState, fd: RawFd) {
 }
 
 fn drain_tcp_shutdown_sends<C: cqueue::EntryMarker>(
-    ring: &mut Ring<C>,
+    worker: &mut WorkerRing<C>,
     state: &mut TcpWorkerState,
     event_emitter: &mut TcpEventEmitter,
     fixed_send_pool: Option<&mut FixedSendBufferPool>,
@@ -4611,17 +4728,14 @@ fn drain_tcp_shutdown_sends<C: cqueue::EntryMarker>(
             break;
         }
 
-        wait_for_completions(ring)?;
-        let completions: Vec<_> = ring
-            .completion()
-            .map(|cqe| {
-                let cqe: cqueue::Entry = cqe.into();
-                (cqe.user_data(), cqe.result(), cqe.flags())
-            })
-            .collect();
-        for (user_data, result, flags) in completions {
+        wait_for_completions(&worker.ring)?;
+        worker.collect_completions();
+        while let Some(entry) = worker.pending.pop_front() {
+            let cqe: cqueue::Entry = entry.into();
+            let (user_data, result, flags) = (cqe.user_data(), cqe.result(), cqe.flags());
             let (op, token) = unpack_user_data(user_data);
             if op != OP_SEND {
+                close_unclaimed_accept(user_data, result);
                 continue;
             }
             let connection_id = unpack_connection_id(token);
@@ -4635,7 +4749,7 @@ fn drain_tcp_shutdown_sends<C: cqueue::EntryMarker>(
                 stats,
             };
             handle_tcp_send(
-                ring,
+                &mut worker.ring,
                 fd,
                 result,
                 flags,
@@ -4656,16 +4770,8 @@ fn drain_tcp_shutdown_sends<C: cqueue::EntryMarker>(
         }
     }
 
-    for fd in state.connections.keys().copied().collect::<Vec<_>>() {
-        force_close_tcp_connection(
-            fd,
-            state,
-            event_emitter,
-            false,
-            fixed_send_pool.as_deref_mut(),
-            stats,
-        )?;
-    }
+    // Keep outstanding sends (including SEND_ZC awaiting notification) in
+    // state until the ring has been torn down. Socket ownership stays there too.
     Ok(())
 }
 
@@ -4693,6 +4799,7 @@ fn handle_tcp_accept<C: cqueue::EntryMarker>(
             context.state.connections.insert(
                 fd,
                 TcpConnection {
+                    socket: AcceptedSocket(fd),
                     id: connection_id,
                     recv_active: true,
                     close_after_send: false,
@@ -4755,6 +4862,7 @@ fn handle_tcp_zcrx_accept(
             context.state.connections.insert(
                 fd,
                 TcpConnection {
+                    socket: AcceptedSocket(fd),
                     id: connection_id,
                     recv_active: true,
                     close_after_send: false,
@@ -5537,46 +5645,7 @@ fn close_tcp_connection(
     while let Some(pending_send) = connection.send_queue.pop_front() {
         release_tcp_send(Some(pending_send), fixed_send_pool.as_deref_mut());
     }
-    close_fd(fd);
-    stats.record_connection_close();
-    if emit_close {
-        event_emitter.emit(TcpEvent {
-            event_type: "close".to_string(),
-            connection_id: connection.id,
-            remote_addr: None,
-            remote_address: None,
-            remote_family: None,
-            remote_port: None,
-            data: None,
-        })?;
-    }
-    Ok(())
-}
-
-fn force_close_tcp_connection(
-    fd: RawFd,
-    state: &mut TcpWorkerState,
-    event_emitter: &mut TcpEventEmitter,
-    emit_close: bool,
-    fixed_send_pool: Option<&mut FixedSendBufferPool>,
-    stats: &TransportStats,
-) -> Result<(), UringError> {
-    let mut fixed_send_pool = fixed_send_pool;
-    let Some(mut connection) = state.connections.remove(&fd) else {
-        return Ok(());
-    };
-    if let Some(at) = connection.half_close_deadline {
-        state.half_close_deadlines.remove(&(at, fd));
-    }
-    state.id_to_fd.remove(&connection.id);
-    release_tcp_send(
-        connection.active_send.take(),
-        fixed_send_pool.as_deref_mut(),
-    );
-    while let Some(pending_send) = connection.send_queue.pop_front() {
-        release_tcp_send(Some(pending_send), fixed_send_pool.as_deref_mut());
-    }
-    close_fd(fd);
+    drop(connection.socket);
     stats.record_connection_close();
     if emit_close {
         event_emitter.emit(TcpEvent {
@@ -5663,6 +5732,7 @@ fn handle_accept<C: cqueue::EntryMarker>(
             context.connections.insert(
                 fd,
                 Connection {
+                    socket: AcceptedSocket(fd),
                     id: connection_id,
                     send_offset: 0,
                     send_started: false,
@@ -5714,6 +5784,7 @@ fn handle_zcrx_accept(
             context.connections.insert(
                 fd,
                 Connection {
+                    socket: AcceptedSocket(fd),
                     id: connection_id,
                     send_offset: 0,
                     send_started: false,
@@ -6546,7 +6617,7 @@ fn close_connection(
 ) {
     if let Some(connection) = connections.remove(&fd) {
         id_to_fd.remove(&connection.id);
-        close_fd(fd);
+        drop(connection.socket);
         stats.record_connection_close();
     }
 }
