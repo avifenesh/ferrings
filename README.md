@@ -308,6 +308,7 @@ Common server options:
 | `bufferCount` | `512` | all servers | Receive buffer slots. |
 | `bufferSize` | `2048` | all servers | Size of each receive buffer. |
 | `maxConnections` | `0` | all servers | `0` means unlimited tracked active connections. |
+| `halfCloseTimeoutMs` | `500` | JS TCP servers, including TLS | Time to enqueue a reply after the peer sends data and ends its write side. Set to `0` to skip the wait. Pending sends still drain. |
 | `idleTimeoutMs` | `0` | all servers | `0` disables native idle eviction. |
 | `tcpNoDelay` | `true` | all servers | Applies `TCP_NODELAY` to accepted sockets. |
 | `reusePort` | `false` | all servers | Applies `SO_REUSEPORT` before bind. |
@@ -323,6 +324,17 @@ Common server options:
 `requestCert`, `rejectUnauthorized`, `ALPNProtocols`, `SNICallback`, and
 `handshakeTimeout`, plus the ferrings TCP options above. It emits
 `secureConnection`, `tlsClientError`, `clientError`, `listening`, and `close`.
+
+Node handles the TLS handshake and client certificate checks. To require a
+trusted client certificate, set `requestCert: true`, `rejectUnauthorized: true`
+and supply the client CA in `ca`. The TLS server's `connections()` and
+`getConnections()` count established TLS sockets. Use `info().activeConnections`
+to include TCP connections still negotiating TLS.
+
+`info().halfCloseTimeouts` counts expired reply windows. The deadline uses
+elapsed time even when other clients are busy. A shorter `idleTimeoutMs`
+can still close an idle connection first. Use `end(data)` or
+`sendBatchAndClose()` for a final response that must drain before close.
 
 TCP queue options:
 

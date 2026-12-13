@@ -125,7 +125,45 @@ async function waitForConnectionCount(server, expected) {
   return getConnectionCount(server);
 }
 
+async function checkClientCertificate(provideCert, rejectUnauthorized) {
+  let accepted;
+  let failures = 0;
+  const server = createTlsServer({
+    key: TEST_KEY, cert: TEST_CERT, ca: TEST_CERT,
+    requestCert: true, rejectUnauthorized
+  }, (socket) => {
+    accepted = socket.authorized;
+    socket.end('ok');
+  });
+  server.on('tlsClientError', () => failures++);
+  const { port } = server.start();
+  try {
+    const socket = tls.connect({
+      host: '127.0.0.1', port, servername: 'localhost', ca: TEST_CERT,
+      ...(provideCert ? { key: TEST_KEY, cert: TEST_CERT } : {})
+    });
+    let response = '';
+    socket.on('data', (data) => { response += data; });
+    socket.setTimeout(3000, () => socket.destroy(new Error('TLS timeout')));
+    await new Promise((resolve, reject) => {
+      socket.on('error', (error) => {
+        if (provideCert || !rejectUnauthorized || error.message === 'TLS timeout') reject(error);
+      });
+      socket.on('close', resolve);
+    });
+    const rejected = !provideCert && rejectUnauthorized;
+    assert.equal(accepted, rejected ? undefined : provideCert);
+    assert.equal(response, rejected ? '' : 'ok');
+    assert.equal(failures, rejected ? 1 : 0);
+  } finally {
+    server.close();
+  }
+}
+
 (async () => {
+  await checkClientCertificate(true, true);
+  await checkClientCertificate(false, true);
+  await checkClientCertificate(false, false);
   let listeningInfo = null;
   let closeEventSeen = false;
   let secureConnectionCount = 0;

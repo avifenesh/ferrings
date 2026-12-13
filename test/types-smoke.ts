@@ -36,6 +36,7 @@ const tcpOptions: TcpServerOptions = {
   bufferSize: 2048,
   maxConnections: 1024,
   idleTimeoutMs: 1000,
+  halfCloseTimeoutMs: 250,
   tcpNoDelay: true,
   reusePort: false,
   tcpDeferAcceptSeconds: 0,

@@ -11,7 +11,7 @@ use io_uring::IoUring;
 use napi::bindgen_prelude::Buffer;
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi::Status;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::ffi::CString;
 use std::fmt;
 use std::fs;
@@ -43,7 +43,7 @@ const DEFAULT_COMMAND_QUEUE_CAPACITY: u32 = 65_536;
 const DEFAULT_EVENT_QUEUE_CAPACITY: u32 = EVENT_QUEUE_CAPACITY as u32;
 const DEFAULT_SEND_QUEUE_CAPACITY: u32 = 1024;
 const DEFAULT_EVENT_BATCH_SIZE: u32 = 64;
-const HALF_CLOSE_RESPONSE_GRACE_TICKS: u8 = 5;
+const DEFAULT_HALF_CLOSE_TIMEOUT_MS: u32 = 500;
 const SHUTDOWN_SEND_DRAIN_TICKS: usize = 4;
 const DEFAULT_RESPONSE_BODY: &str = "hello from ferrings\n";
 const DEFAULT_ZCRX_RX_BUFFER_SIZE: u32 = 0;
@@ -638,6 +638,7 @@ pub struct TcpServerConfig {
     pub tcp_defer_accept_seconds: u32,
     pub socket_recv_buffer_size: u32,
     pub socket_send_buffer_size: u32,
+    pub half_close_timeout_ms: u32,
     pub command_queue_capacity: u32,
     pub event_queue_capacity: u32,
     pub event_batch_size: u32,
@@ -669,6 +670,7 @@ impl TcpServerConfig {
             tcp_defer_accept_seconds: None,
             socket_recv_buffer_size: None,
             socket_send_buffer_size: None,
+            half_close_timeout_ms: None,
             command_queue_capacity: None,
             event_queue_capacity: None,
             event_batch_size: None,
@@ -784,6 +786,13 @@ impl TcpServerConfig {
             socket_send_buffer_size: validate_socket_buffer_size(
                 "socketSendBufferSize",
                 options.socket_send_buffer_size,
+            )?,
+            half_close_timeout_ms: validate_u32_option(
+                "halfCloseTimeoutMs",
+                options.half_close_timeout_ms,
+                DEFAULT_HALF_CLOSE_TIMEOUT_MS,
+                0,
+                u32::MAX,
             )?,
             command_queue_capacity,
             event_queue_capacity,
@@ -964,6 +973,7 @@ pub struct TransportStats {
     accepted_connections: AtomicU64,
     rejected_connections: AtomicU64,
     idle_timeouts: AtomicU64,
+    half_close_timeouts: AtomicU64,
     closed_connections: AtomicU64,
     active_connections: AtomicU64,
     bytes_received: AtomicU64,
@@ -995,6 +1005,7 @@ impl TransportStats {
     pub(crate) fn apply_to_info(&self, info: &mut ServerInfo) {
         info.accepted_connections = js_counter(self.accepted_connections.load(Ordering::Relaxed));
         info.rejected_connections = js_counter(self.rejected_connections.load(Ordering::Relaxed));
+        info.half_close_timeouts = js_counter(self.half_close_timeouts.load(Ordering::Relaxed));
         info.idle_timeouts = js_counter(self.idle_timeouts.load(Ordering::Relaxed));
         info.closed_connections = js_counter(self.closed_connections.load(Ordering::Relaxed));
         info.active_connections = js_counter(self.active_connections.load(Ordering::Relaxed));
@@ -1310,7 +1321,7 @@ struct TcpConnection {
     recv_active: bool,
     close_after_send: bool,
     data_event_pending: bool,
-    half_close_grace_ticks: u8,
+    half_close_deadline: Option<Instant>,
     send_queue: VecDeque<TcpPendingSend>,
     active_send: Option<TcpPendingSend>,
     last_activity: Instant,
@@ -1325,7 +1336,7 @@ struct TcpPendingSend {
 }
 
 enum TcpSendData {
-    Heap(Arc<[u8]>),
+    Heap(Vec<u8>),
     Fixed { slot: u16, len: usize },
 }
 
@@ -1346,6 +1357,8 @@ impl TcpPendingSend {
 }
 
 struct TcpWorkerState {
+    half_close_timeout: Duration,
+    half_close_deadlines: BTreeSet<(Instant, RawFd)>,
     connections: HashMap<RawFd, TcpConnection>,
     id_to_fd: HashMap<u32, RawFd>,
     next_connection_id: u32,
@@ -1582,10 +1595,10 @@ impl FixedSendBufferPool {
         self.free.push_back(slot);
     }
 
-    fn copy_slot(&self, slot: u16, len: usize) -> Arc<[u8]> {
+    fn copy_slot(&self, slot: u16, len: usize) -> Vec<u8> {
         let start = slot as usize * self.slot_size;
         let end = start + len.min(self.slot_size);
-        Arc::<[u8]>::from(&self.buffers[start..end])
+        self.buffers[start..end].to_vec()
     }
 
     fn ptr(&self, slot: u16, offset: usize) -> *const u8 {
@@ -1605,6 +1618,8 @@ impl Default for TcpWorkerState {
             connections: HashMap::new(),
             id_to_fd: HashMap::new(),
             next_connection_id: 1,
+            half_close_timeout: Duration::ZERO,
+            half_close_deadlines: BTreeSet::new(),
         }
     }
 }
@@ -2685,6 +2700,8 @@ pub fn start_server(config: ServerConfig) -> Result<StartedServer, UringError> {
             rejected_connections: 0.0,
             idle_timeout_ms: config.idle_timeout_ms,
             idle_timeouts: 0.0,
+            half_close_timeout_ms: 0,
+            half_close_timeouts: 0.0,
             tcp_no_delay: config.tcp_no_delay,
             reuse_port: config.reuse_port,
             tcp_defer_accept_seconds: config.tcp_defer_accept_seconds,
@@ -2819,6 +2836,8 @@ pub fn start_tcp_echo_server(config: TcpServerConfig) -> Result<StartedServer, U
             rejected_connections: 0.0,
             idle_timeout_ms: config.idle_timeout_ms,
             idle_timeouts: 0.0,
+            half_close_timeout_ms: 0,
+            half_close_timeouts: 0.0,
             tcp_no_delay: config.tcp_no_delay,
             reuse_port: config.reuse_port,
             tcp_defer_accept_seconds: config.tcp_defer_accept_seconds,
@@ -2958,6 +2977,8 @@ pub fn start_tcp_server(
             rejected_connections: 0.0,
             idle_timeout_ms: config.idle_timeout_ms,
             idle_timeouts: 0.0,
+            half_close_timeout_ms: config.half_close_timeout_ms,
+            half_close_timeouts: 0.0,
             tcp_no_delay: config.tcp_no_delay,
             reuse_port: config.reuse_port,
             tcp_defer_accept_seconds: config.tcp_defer_accept_seconds,
@@ -3907,7 +3928,10 @@ fn run_tcp_zcrx_worker_inner(
         use_zero_copy_send,
     };
     let mut command_counter = Box::new(0_u64);
-    let mut state = TcpWorkerState::default();
+    let mut state = TcpWorkerState {
+        half_close_timeout: Duration::from_millis(config.half_close_timeout_ms.into()),
+        ..TcpWorkerState::default()
+    };
     let mut event_emitter = TcpEventEmitter::new(
         std::mem::replace(&mut runtime.event_sink, TcpEventSink::None),
         Arc::clone(&runtime.stats),
@@ -3958,7 +3982,7 @@ fn run_tcp_zcrx_worker_inner(
             config.idle_timeout_ms,
         )?;
         event_emitter.flush()?;
-        wait_for_completions(&ring)?;
+        wait_until_completion(&ring, state.half_close_deadlines.first().map(|&(at, _)| at))?;
 
         let completions: Vec<_> = ring.completion().collect();
         for cqe in completions {
@@ -4121,7 +4145,10 @@ fn run_tcp_worker_inner(
         use_zero_copy_send,
     };
     let mut command_counter = Box::new(0_u64);
-    let mut state = TcpWorkerState::default();
+    let mut state = TcpWorkerState {
+        half_close_timeout: Duration::from_millis(config.half_close_timeout_ms.into()),
+        ..TcpWorkerState::default()
+    };
     let mut event_emitter = TcpEventEmitter::new(
         std::mem::replace(&mut runtime.event_sink, TcpEventSink::None),
         Arc::clone(&runtime.stats),
@@ -4172,7 +4199,7 @@ fn run_tcp_worker_inner(
             config.idle_timeout_ms,
         )?;
         event_emitter.flush()?;
-        wait_for_completions(&ring)?;
+        wait_until_completion(&ring, state.half_close_deadlines.first().map(|&(at, _)| at))?;
 
         let completions: Vec<_> = ring
             .completion()
@@ -4393,10 +4420,18 @@ fn queue_tcp_command_send<C: cqueue::EntryMarker>(
     let Some(connection) = state.connections.get_mut(&fd) else {
         return Ok(false);
     };
-    connection.data_event_pending = false;
-    connection.half_close_grace_ticks = 0;
-    connection.last_activity = Instant::now();
-    queue_tcp_send(ring, fd, connection, data, send_context)
+    if data.is_empty() {
+        return Ok(true);
+    }
+    let queued = queue_tcp_send(ring, fd, connection, data, send_context)?;
+    if queued {
+        connection.data_event_pending = false;
+        if let Some(at) = connection.half_close_deadline.take() {
+            state.half_close_deadlines.remove(&(at, fd));
+        }
+        connection.last_activity = Instant::now();
+    }
+    Ok(queued)
 }
 
 fn close_tcp_connection_after_send_by_id(
@@ -4434,9 +4469,14 @@ fn defer_tcp_recv_shutdown(fd: RawFd, state: &mut TcpWorkerState) -> bool {
         return false;
     };
     connection.recv_active = false;
-    if connection.data_event_pending {
+    if connection.data_event_pending
+        && !connection.close_after_send
+        && !state.half_close_timeout.is_zero()
+    {
+        let at = Instant::now() + state.half_close_timeout;
+        connection.half_close_deadline = Some(at);
+        state.half_close_deadlines.insert((at, fd));
         connection.close_after_send = true;
-        connection.half_close_grace_ticks = HALF_CLOSE_RESPONSE_GRACE_TICKS;
         return true;
     }
     if connection.active_send.is_some() || !connection.send_queue.is_empty() {
@@ -4453,21 +4493,18 @@ fn close_expired_half_closed_connections(
     stats: &TransportStats,
 ) -> Result<(), UringError> {
     let mut fixed_send_pool = fixed_send_pool;
-    let mut expired = Vec::new();
-    for (&fd, connection) in &mut state.connections {
-        if connection.half_close_grace_ticks == 0
-            || connection.active_send.is_some()
-            || !connection.send_queue.is_empty()
-        {
+    // Only FINs awaiting a JS reply need timers. Unrelated completions must
+    // neither advance these timers nor scan all the open connections.
+    while let Some(&(at, fd)) = state.half_close_deadlines.first() {
+        if at > Instant::now() {
+            break;
+        }
+        state.half_close_deadlines.pop_first();
+        let Some(connection) = state.connections.get_mut(&fd) else {
             continue;
-        }
-        connection.half_close_grace_ticks -= 1;
-        if connection.half_close_grace_ticks == 0 {
-            expired.push(fd);
-        }
-    }
-
-    for fd in expired {
+        };
+        connection.half_close_deadline = None;
+        stats.half_close_timeouts.fetch_add(1, Ordering::Relaxed);
         close_tcp_connection(
             fd,
             state,
@@ -4677,7 +4714,7 @@ fn handle_tcp_accept<C: cqueue::EntryMarker>(
                     recv_active: true,
                     close_after_send: false,
                     data_event_pending: false,
-                    half_close_grace_ticks: 0,
+                    half_close_deadline: None,
                     send_queue: VecDeque::new(),
                     active_send: None,
                     last_activity: Instant::now(),
@@ -4739,7 +4776,7 @@ fn handle_tcp_zcrx_accept(
                     recv_active: true,
                     close_after_send: false,
                     data_event_pending: false,
-                    half_close_grace_ticks: 0,
+                    half_close_deadline: None,
                     send_queue: VecDeque::new(),
                     active_send: None,
                     last_activity: Instant::now(),
@@ -4825,7 +4862,7 @@ fn handle_tcp_echo_recv<C: cqueue::EntryMarker>(
     }
 
     if result <= 0 {
-        if defer_tcp_recv_shutdown(fd, context.state) {
+        if result == 0 && defer_tcp_recv_shutdown(fd, context.state) {
             return Ok(());
         }
         close_tcp_connection(
@@ -4906,7 +4943,7 @@ fn handle_tcp_zcrx_recv(
     }
 
     if cqe.result() <= 0 {
-        if defer_tcp_recv_shutdown(fd, context.state) {
+        if cqe.result() == 0 && defer_tcp_recv_shutdown(fd, context.state) {
             return Ok(());
         }
         close_tcp_connection(
@@ -4996,7 +5033,7 @@ fn handle_tcp_echo_zcrx_recv(
     }
 
     if cqe.result() <= 0 {
-        if defer_tcp_recv_shutdown(fd, context.state) {
+        if cqe.result() == 0 && defer_tcp_recv_shutdown(fd, context.state) {
             return Ok(());
         }
         close_tcp_connection(
@@ -5113,7 +5150,7 @@ fn handle_tcp_recv<C: cqueue::EntryMarker>(
     }
 
     if result <= 0 {
-        if defer_tcp_recv_shutdown(fd, context.state) {
+        if result == 0 && defer_tcp_recv_shutdown(fd, context.state) {
             return Ok(());
         }
         close_tcp_connection(
@@ -5289,7 +5326,9 @@ fn finish_tcp_send_completion<C: cqueue::EntryMarker>(
     }
 
     if result <= 0 {
-        connection.close_after_send = true;
+        // A terminal error must not send later chunks past a hole in the stream.
+        release_tcp_send(connection.active_send.take(), fixed_send_pool);
+        return Ok(true);
     } else {
         let bytes_sent = result as usize;
         stats.record_bytes_sent(bytes_sent);
@@ -5297,7 +5336,8 @@ fn finish_tcp_send_completion<C: cqueue::EntryMarker>(
         active_send.offset += bytes_sent;
     }
 
-    if active_send.offset < active_send.len() && !connection.close_after_send {
+    // A graceful close applies after the entire payload, including short writes.
+    if active_send.offset < active_send.len() {
         submit_tcp_send(
             ring,
             fd,
@@ -5327,7 +5367,7 @@ fn finish_tcp_send_completion<C: cqueue::EntryMarker>(
         return Ok(false);
     }
 
-    Ok(connection.close_after_send)
+    Ok(connection.close_after_send && connection.half_close_deadline.is_none())
 }
 
 fn queue_tcp_send<C: cqueue::EntryMarker>(
@@ -5363,11 +5403,11 @@ fn queue_tcp_send<C: cqueue::EntryMarker>(
             },
             None => {
                 context.stats.record_fixed_send_buffer_miss(data_len);
-                TcpSendData::Heap(Arc::<[u8]>::from(data))
+                TcpSendData::Heap(data)
             }
         }
     } else {
-        TcpSendData::Heap(Arc::<[u8]>::from(data))
+        TcpSendData::Heap(data)
     };
     let use_zero_copy = context.send_options.use_zero_copy_send;
 
@@ -5404,11 +5444,11 @@ fn submit_tcp_send<C: cqueue::EntryMarker>(
     fixed_send_pool: Option<&FixedSendBufferPool>,
     stats: &TransportStats,
 ) -> Result<(), UringError> {
-    let remaining = pending.len() - pending.offset;
+    let remaining = (pending.len() - pending.offset).min(u32::MAX as usize);
     let entry = match &pending.data {
         TcpSendData::Heap(data) => {
             // SAFETY: pending.offset is maintained below pending.len(), and
-            // pending.len() was derived from this Arc<[u8]> payload length.
+            // pending.len() was derived from this Vec payload length.
             let ptr = unsafe { data.as_ptr().add(pending.offset) };
             if pending.use_zero_copy {
                 stats.record_zero_copy_send_request();
@@ -5503,6 +5543,9 @@ fn close_tcp_connection(
     let Some(mut connection) = state.connections.remove(&fd) else {
         return Ok(());
     };
+    if let Some(at) = connection.half_close_deadline {
+        state.half_close_deadlines.remove(&(at, fd));
+    }
     state.id_to_fd.remove(&connection.id);
     release_tcp_send(
         connection.active_send.take(),
@@ -5539,6 +5582,9 @@ fn force_close_tcp_connection(
     let Some(mut connection) = state.connections.remove(&fd) else {
         return Ok(());
     };
+    if let Some(at) = connection.half_close_deadline {
+        state.half_close_deadlines.remove(&(at, fd));
+    }
     state.id_to_fd.remove(&connection.id);
     release_tcp_send(
         connection.active_send.take(),
@@ -6464,11 +6510,21 @@ fn push_entry<C: cqueue::EntryMarker>(
 }
 
 fn wait_for_completions<C: cqueue::EntryMarker>(ring: &Ring<C>) -> Result<(), UringError> {
-    let timeout = Timespec::from(Duration::from_millis(100));
+    wait_until_completion(ring, None)
+}
+
+fn wait_until_completion<C: cqueue::EntryMarker>(
+    ring: &Ring<C>,
+    deadline: Option<Instant>,
+) -> Result<(), UringError> {
+    let tick = Duration::from_millis(100);
+    let timeout = Timespec::from(deadline.map_or(tick, |at| {
+        at.saturating_duration_since(Instant::now()).min(tick)
+    }));
     let args = SubmitArgs::new().timespec(&timeout);
     match ring.submitter().submit_with_args(1, &args) {
         Ok(_) => Ok(()),
-        Err(error) if error.raw_os_error() == Some(libc::ETIME) => Ok(()),
+        Err(error) if matches!(error.raw_os_error(), Some(libc::ETIME | libc::EINTR)) => Ok(()),
         Err(error) => Err(error.into()),
     }
 }
@@ -6758,6 +6814,8 @@ mod tests {
             rejected_connections: 0.0,
             idle_timeout_ms: 0,
             idle_timeouts: 0.0,
+            half_close_timeout_ms: 0,
+            half_close_timeouts: 0.0,
             tcp_no_delay: true,
             reuse_port: false,
             tcp_defer_accept_seconds: 0,
@@ -6937,6 +6995,8 @@ mod tests {
             rejected_connections: 0.0,
             idle_timeout_ms: 0,
             idle_timeouts: 0.0,
+            half_close_timeout_ms: 0,
+            half_close_timeouts: 0.0,
             tcp_no_delay: true,
             reuse_port: false,
             tcp_defer_accept_seconds: 0,

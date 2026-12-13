@@ -75,6 +75,8 @@ export interface ServerInfo {
   rejectedConnections: number
   idleTimeoutMs: number
   idleTimeouts: number
+  halfCloseTimeoutMs: number
+  halfCloseTimeouts: number
   tcpNoDelay: boolean
   reusePort: boolean
   tcpDeferAcceptSeconds: number
@@ -175,6 +177,7 @@ export interface TcpServerOptions {
   tcpDeferAcceptSeconds?: number
   socketRecvBufferSize?: number
   socketSendBufferSize?: number
+  halfCloseTimeoutMs?: number
   commandQueueCapacity?: number
   eventQueueCapacity?: number
   eventBatchSize?: number

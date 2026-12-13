@@ -188,6 +188,23 @@ function verifyClosedFacadeIgnoresLateNativeEvents() {
   assert.equal(server.info(), null);
   assert.equal(server.address(), null);
   assert.deepEqual(server.connections(), []);
+
+  const stale = nativeCallback;
+  server.listen();
+  const connect = { eventType: 'connect', connectionId: 1 };
+  nativeCallback([connect]);
+  const [current] = server.connections();
+  stale([{ eventType: 'close', connectionId: 1 }, connect]);
+  assert.equal(server.connections()[0], current);
+  assert.equal(current.destroyed, false);
+
+  server.once('connection', () => {
+    server.close();
+    server.listen();
+  });
+  nativeCallback([{ ...connect, connectionId: 2 }, connect]);
+  assert.deepEqual(server.connections(), []);
+  server.close();
 }
 
 function verifyFailedStartCleansFacadeState() {

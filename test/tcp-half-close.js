@@ -32,13 +32,16 @@ async function withServer(options, start) {
   });
   const info = start(server);
   try {
-    return await halfCloseRoundTrip(info.port, 'ping');
+    const body = await halfCloseRoundTrip(info.port, 'ping');
+    assert.equal(server.info().halfCloseTimeouts, body === '' ? 1 : 0);
+    return body;
   } finally {
     server.stop();
   }
 }
 
 (async () => {
+  assert.throws(() => new UringTcpServer({ halfCloseTimeoutMs: -1 }), /halfCloseTimeoutMs/);
   const single = await withServer({}, (server) =>
     server.start((event) => {
       if (event.eventType === 'data') {
@@ -82,6 +85,29 @@ async function withServer(options, start) {
   );
   assert.equal(zeroCopy, 'zc-pong');
 
+  // Other clients must not consume this client's time to answer a FIN.
+  const delayed = await withServer({ halfCloseTimeoutMs: 1000 }, (server) =>
+    server.start(({ eventType, connectionId }) => {
+      if (eventType !== 'data') return;
+      let remaining = 20;
+      const timer = setInterval(() => {
+        // Each command wakes the worker without replying to the pending request.
+        server.send(0, Buffer.from('wake'));
+        if (--remaining === 0) {
+          clearInterval(timer);
+          server.sendAndClose(connectionId, Buffer.from('delayed'));
+        }
+      }, 3);
+    })
+  );
+  assert.equal(delayed, 'delayed');
+
+  const expired = await withServer({ halfCloseTimeoutMs: 30 }, (server) => {
+    const info = server.start(() => {});
+    assert.equal(info.halfCloseTimeoutMs, 30);
+    return info;
+  });
+  assert.equal(expired, '');
   console.log('tcp half-close ok');
 })().catch((error) => {
   console.error(error);

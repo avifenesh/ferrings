@@ -13,6 +13,7 @@ const TCP_OPTION_KEYS = new Set([
   'bufferSize',
   'maxConnections',
   'idleTimeoutMs',
+  'halfCloseTimeoutMs',
   'tcpNoDelay',
   'reusePort',
   'tcpDeferAcceptSeconds',
@@ -34,7 +35,6 @@ const TCP_OPTION_KEYS = new Set([
 ]);
 
 const TLS_TRANSPORT_OPTION_KEYS = new Set(['tcp', 'transport']);
-const DEFAULT_TLS_HANDSHAKE_TIMEOUT_MS = 120000;
 
 function createTcpTransportExports(UringTcpServer) {
   class IoUringTcpConnection extends EventEmitter {
@@ -143,14 +143,14 @@ function createTcpTransportExports(UringTcpServer) {
       if (this._info) {
         throw new Error('server is already running');
       }
-      this._native = new UringTcpServer(options);
+      const native = new UringTcpServer(options);
+      this._native = native;
       let info;
       try {
-        info = this._native.startBatch((events) => {
-          this._handleNativeEvents(events);
+        info = native.startBatch((events) => {
+          this._handleNativeEvents(native, events);
         });
       } catch (error) {
-        const native = this._native;
         this._native = null;
         this._info = null;
         this._closed = true;
@@ -167,10 +167,10 @@ function createTcpTransportExports(UringTcpServer) {
       this._ensureKeepAlive();
       try {
         if (callback) callback(info);
-        this.emit('listening', info);
+        if (this._native === native) this.emit('listening', info);
       } catch (error) {
         try {
-          this.close();
+          if (this._native === native) this.close();
         } catch (closeError) {
           attachCause(error, closeError);
         }
@@ -205,8 +205,9 @@ function createTcpTransportExports(UringTcpServer) {
       }
 
       let closeError = stopError;
+      // A close listener may immediately start another server with recycled IDs.
+      for (const connection of connections) connection.destroyed = true;
       for (const connection of connections) {
-        connection.destroyed = true;
         try {
           connection.emit('close');
         } catch (error) {
@@ -299,7 +300,7 @@ function createTcpTransportExports(UringTcpServer) {
       return this;
     }
 
-    _handleEvent(event) {
+    _handleEvent(native, event) {
       if (this._closed) return;
       const errors = [];
 
@@ -310,6 +311,7 @@ function createTcpTransportExports(UringTcpServer) {
           existingConnection.destroyed = true;
           emitCapturing(errors, existingConnection, 'close');
           emitCapturing(errors, this, 'connectionClose', existingConnection);
+          if (this._native !== native) return throwCaptured(errors);
         }
         const connection = new IoUringTcpConnection(this, event);
         this._connections.set(connection.id, connection);
@@ -319,11 +321,11 @@ function createTcpTransportExports(UringTcpServer) {
       }
 
       const connection = this._connectionFor(event, errors);
-      if (!connection) return;
+      if (!connection || this._native !== native) return throwCaptured(errors);
 
       if (event.eventType === 'data') {
         emitCapturing(errors, connection, 'data', event.data);
-        emitCapturing(errors, this, 'data', connection, event.data);
+        if (this._native === native) emitCapturing(errors, this, 'data', connection, event.data);
       } else if (event.eventType === 'close') {
         this._connections.delete(connection.id);
         connection.destroyed = true;
@@ -333,11 +335,13 @@ function createTcpTransportExports(UringTcpServer) {
       throwCaptured(errors);
     }
 
-    _handleNativeEvents(events) {
+    _handleNativeEvents(native, events) {
       let firstError;
       for (const event of events) {
+        // A listener can stop and restart us even in the middle of a batch.
+        if (this._native !== native) break;
         try {
-          this._handleEvent(event);
+          this._handleEvent(native, event);
         } catch (error) {
           if (!firstError) firstError = error;
         }
@@ -412,7 +416,6 @@ function createTcpTransportExports(UringTcpServer) {
       this._tlsOptions = tlsOptions;
       this._tcpServer = null;
       this._tlsSockets = new Set();
-      this._closed = true;
 
       if (secureConnectionListener) {
         this.on('secureConnection', secureConnectionListener);
@@ -447,7 +450,6 @@ function createTcpTransportExports(UringTcpServer) {
 
       const tcpServer = this._tcpServer;
       this._tcpServer = null;
-      this._closed = true;
 
       for (const socket of [...this._tlsSockets]) {
         socket.destroy();
@@ -494,27 +496,43 @@ function createTcpTransportExports(UringTcpServer) {
     }
 
     _startTcpServer(method, args, callback) {
+      // Node's TLS server owns the shared context, handshake and certificate
+      // checks. Only its secureConnection event reaches application code.
+      const tlsServer = tls.createServer(this._tlsOptions);
       const tcpServer = new IoUringTcpTransportServer(this._tcpOptions, (connection) => {
-        this._handleTcpConnection(connection);
+        if (this._tcpServer !== tcpServer) return connection.destroy();
+        tlsServer.emit('connection', new IoUringConnectionDuplex(connection));
       });
-      tcpServer.on('close', () => {
-        this._closed = true;
-        this.emit('close');
+      tlsServer.on('tlsClientError', (error, socket) => {
+        if (this._tcpServer === tcpServer) this.emit('tlsClientError', error, socket);
       });
+      tlsServer.on('secureConnection', (socket) => {
+        if (this._tcpServer !== tcpServer) return socket.destroy();
+        this._tlsSockets.add(socket);
+        socket.once('close', () => this._tlsSockets.delete(socket));
+        socket.on('error', (error) => {
+          if (this._tcpServer === tcpServer) this.emit('clientError', error, socket);
+        });
+        try {
+          this.emit('secureConnection', socket);
+        } catch (error) {
+          socket.destroy(error);
+          throw error;
+        }
+      });
+      tcpServer.on('close', () => this.emit('close'));
 
       this._tcpServer = tcpServer;
-      this._closed = false;
       const startArgs = [...args, (info) => {
         if (callback) callback(info);
-        this.emit('listening', info);
+        if (this._tcpServer === tcpServer) this.emit('listening', info);
       }];
 
       try {
         const result = tcpServer[method](...startArgs);
         return method === 'start' ? result : this;
       } catch (error) {
-        this._tcpServer = null;
-        this._closed = true;
+        if (this._tcpServer === tcpServer) this._tcpServer = null;
         try {
           tcpServer.close();
         } catch (closeError) {
@@ -522,66 +540,6 @@ function createTcpTransportExports(UringTcpServer) {
         }
         throw error;
       }
-    }
-
-    _handleTcpConnection(connection) {
-      if (this._closed) {
-        connection.destroy();
-        return;
-      }
-
-      const duplex = new IoUringConnectionDuplex(connection);
-      const tlsOptions = {
-        ...this._tlsOptions,
-        isServer: true
-      };
-      const secureSocket = new tls.TLSSocket(duplex, tlsOptions);
-      this._tlsSockets.add(secureSocket);
-      let secure = false;
-      let handshakeTimer = null;
-      const handshakeTimeout = tlsOptions.handshakeTimeout ?? DEFAULT_TLS_HANDSHAKE_TIMEOUT_MS;
-
-      const clearHandshakeTimer = () => {
-        if (handshakeTimer) {
-          clearTimeout(handshakeTimer);
-          handshakeTimer = null;
-        }
-      };
-
-      if (handshakeTimeout > 0) {
-        handshakeTimer = setTimeout(() => {
-          const error = new Error('TLS handshake timeout');
-          error.code = 'ERR_TLS_HANDSHAKE_TIMEOUT';
-          this.emit('tlsClientError', error, secureSocket);
-          secureSocket.destroy(error);
-        }, handshakeTimeout);
-        if (typeof handshakeTimer.unref === 'function') {
-          handshakeTimer.unref();
-        }
-      }
-
-      secureSocket.once('secure', () => {
-        secure = true;
-        clearHandshakeTimer();
-        try {
-          this.emit('secureConnection', secureSocket);
-        } catch (error) {
-          secureSocket.destroy(error);
-          throw error;
-        }
-      });
-      secureSocket.once('close', () => {
-        clearHandshakeTimer();
-        this._tlsSockets.delete(secureSocket);
-      });
-      secureSocket.on('error', (error) => {
-        clearHandshakeTimer();
-        if (!secure) {
-          this.emit('tlsClientError', error, secureSocket);
-        } else {
-          this.emit('clientError', error, secureSocket);
-        }
-      });
     }
   }
 
