@@ -469,6 +469,45 @@ impl UringTcpServer {
         })
     }
 
+    /// Copy one connection's chunks into a single queued payload.
+    #[napi]
+    pub fn sendv(
+        &self,
+        connection_id: f64,
+        chunks: Vec<Buffer>,
+        close_after_send: Option<bool>,
+    ) -> Result<bool> {
+        let connection_id = validate_connection_id(connection_id)?;
+        let Some(server) = &self.server else {
+            return Ok(false);
+        };
+        let len = chunks
+            .iter()
+            .try_fold(0usize, |len, chunk| len.checked_add(chunk.len()))
+            .ok_or_else(|| Error::new(Status::InvalidArg, "sendv payload size overflow"))?;
+        let close = close_after_send.unwrap_or(false);
+        if len == 0 && !close {
+            return Ok(true);
+        }
+        let mut data = Vec::new();
+        data.try_reserve_exact(len)
+            .map_err(|_| Error::new(Status::GenericFailure, "cannot allocate sendv payload"))?;
+        for chunk in chunks {
+            data.extend_from_slice(&chunk);
+        }
+        server.enqueue_command(if close {
+            uring::TcpCommand::SendAndClose {
+                connection_id,
+                data,
+            }
+        } else {
+            uring::TcpCommand::Send {
+                connection_id,
+                data,
+            }
+        })
+    }
+
     #[napi(js_name = "sendAndClose")]
     pub fn send_and_close(&self, connection_id: f64, data: Buffer) -> Result<bool> {
         let connection_id = validate_connection_id(connection_id)?;

@@ -73,6 +73,26 @@ function createTcpTransportExports(UringTcpServer) {
       return this._server._send(this.id, toBuffer(data));
     }
 
+    writev(chunks) {
+      return this._writev(chunks, false);
+    }
+
+    endv(chunks) {
+      return this._writev(chunks, true);
+    }
+
+    _writev(chunks, close) {
+      if (this.destroyed) return false;
+      if (!Array.isArray(chunks)) throw new TypeError('chunks must be an array');
+      const native = this._server._native;
+      const buffers = Array.from(chunks, toBuffer);
+      // Reading an array element can invoke a getter that closed the connection.
+      if (!native || native !== this._server._native || this.destroyed) return false;
+      const accepted = native.sendv(this.id, buffers, close);
+      if (accepted && close) this.destroyed = true;
+      return accepted;
+    }
+
     end(data) {
       if (this.destroyed) return false;
       if (data === undefined || data === null) {

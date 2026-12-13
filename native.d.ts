@@ -28,6 +28,8 @@ export declare class UringTcpServer {
   start(eventCallback: (arg: TcpEvent) => unknown): ServerInfo
   startBatch(eventCallback: (arg: Array<TcpEvent>) => unknown): ServerInfo
   send(connectionId: number, data: Buffer): boolean
+  /** Copy one connection's chunks into a single queued payload. */
+  sendv(connectionId: number, chunks: Array<Buffer>, closeAfterSend?: boolean | undefined | null): boolean
   sendAndClose(connectionId: number, data: Buffer): boolean
   sendBatch(sends: Array<TcpSend>): boolean
   sendBatchAndClose(sends: Array<TcpSend>): boolean

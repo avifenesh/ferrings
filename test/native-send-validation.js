@@ -12,6 +12,9 @@ function assertExports(exports, label) {
   server.start(() => {});
 
   try {
+    assert.equal(server.sendv(0, []), true);
+    assert.equal(server.sendv(0, [Buffer.from('x')], true), true);
+    assert.throws(() => server.sendv(0, [null]));
     assert.equal(server.send(0, Buffer.from('x')), true);
     assert.equal(server.sendAndClose(0, Buffer.from('x')), true);
     assert.equal(server.closeConnection(0), true);
@@ -30,6 +33,7 @@ function assertInvalidConnectionId(label, server, connectionId) {
   const message = `${label} should reject connectionId ${String(connectionId)}`;
   const pattern = /connectionId must be an integer between 0 and 4294967295/;
 
+  assert.throws(() => server.sendv(connectionId, []), pattern, message);
   assert.throws(() => server.send(connectionId, Buffer.from('x')), pattern, message);
   assert.throws(() => server.sendAndClose(connectionId, Buffer.from('x')), pattern, message);
   assert.throws(() => server.closeConnection(connectionId), pattern, message);

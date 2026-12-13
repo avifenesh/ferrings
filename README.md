@@ -182,6 +182,19 @@ server.listen(0, '127.0.0.1', (info) => {
 
 Use this for the most familiar server shape. The facade exposes `connection`, `data`, `close`, `write()`, `end()`, `destroy()`, `address()`, and `getConnections()`.
 
+For a response with multiple parts on one connection, use
+`connection.writev([header, payload])` or `connection.endv([header, payload])`.
+Both take strings, Buffers and Uint8Array views. The native worker receives
+one contiguous payload per call, so the parts share a single send queue slot.
+The input bytes are copied before the call returns. The native binding
+combines the chunks during that copy.
+
+`writev([])` is a no-op. `endv([])` requests a close. As with `write()`, a
+true return value means the command was accepted. Check `info().sendQueueDrops`
+for later per-connection overflow. The raw equivalent is
+`server.sendv(connectionId, buffers, closeAfterSend)`, where `buffers` is an
+array of Buffers and `closeAfterSend` defaults to false.
+
 ### TLS TCP
 
 ```js

@@ -1273,6 +1273,26 @@ function verifyConnectionIdentityFieldsAreStable() {
   assert.equal(startOptionsServer.info().backlog, 11);
   startOptionsServer.close();
 
+  const vectorServer = createTcpServer({ sendQueueCapacity: 1 }, (connection) => {
+    connection.once('data', () => {
+      assert.throws(() => connection.endv('bad'), /array/);
+      assert.throws(() => connection.writev(['never', null]), /Buffer/);
+      assert.equal(connection.writev([]), true);
+      const bytes = new Uint8Array([0, 65, 66, 0]);
+      assert.equal(connection.writev(['head:', bytes.subarray(1, 3), Buffer.from(':')]), true);
+      bytes.fill(0);
+      assert.equal(connection.endv(['one', 'two', 'three', '✓']), true);
+      assert.equal(connection.destroyed, true);
+      assert.equal(connection.writev(['late']), false);
+    });
+  });
+  try {
+    assert.equal(await roundTrip(vectorServer.start().port), 'head:AB:onetwothree✓');
+    assert.equal(vectorServer.info().sendQueueDrops, 0);
+  } finally {
+    vectorServer.close();
+  }
+
   const batchFacadeServer = createTcpServer();
   batchFacadeServer.on('data', (connection, data) => {
     const request = data.toString('utf8');

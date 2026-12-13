@@ -11,6 +11,8 @@ export declare class IoUringTcpConnection extends EventEmitter {
   readonly remotePort?: number
   readonly destroyed: boolean
   write(data: Buffer | string | Uint8Array): boolean
+  writev(chunks: ReadonlyArray<Buffer | string | Uint8Array>): boolean
+  endv(chunks: ReadonlyArray<Buffer | string | Uint8Array>): boolean
   end(data?: Buffer | string | Uint8Array): boolean
   destroy(): boolean
   on(event: 'data', listener: (data: Buffer) => void): this

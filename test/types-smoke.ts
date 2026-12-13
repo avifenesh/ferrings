@@ -60,6 +60,11 @@ const tcpOptions: TcpServerOptions = {
 const server: IoUringTcpTransportServer = createTcpServer(
   tcpOptions,
   (connection: IoUringTcpConnection) => {
+    const vector: readonly [string, Buffer, Uint8Array] = ['prefix', Buffer.from('x'), new Uint8Array(1)];
+    const written: boolean = connection.writev(vector);
+    const finished: boolean = connection.endv(vector);
+    void written;
+    void finished;
     const wrote: boolean = connection.write(new Uint8Array([1, 2, 3]));
     const ended: boolean = connection.end('done');
     const remotePort: number | undefined = connection.remotePort;
