@@ -4776,7 +4776,15 @@ fn drain_tcp_shutdown_sends<C: cqueue::EntryMarker>(
 
     // A partial completion on the last drain iteration may have queued a
     // continuation. Submit it while the fd still belongs to this connection.
-    worker.ring.submit()?;
+    while !worker.ring.submission().is_empty() {
+        match worker.ring.submit() {
+            Ok(0) | Err(_) => break,
+            Ok(_) => continue,
+        }
+    }
+    // submit_with_args also submits SQEs. Never use it with pending work
+    // after the file descriptors below have been returned to the process.
+    let submitted = worker.ring.submission().is_empty();
     let mut outstanding = HashMap::new();
     for (_, mut connection) in state.connections.drain() {
         if let Some(send) = connection.active_send.take() {
@@ -4825,7 +4833,8 @@ fn drain_tcp_shutdown_sends<C: cqueue::EntryMarker>(
         if outstanding.is_empty() {
             break;
         }
-        if Instant::now() >= deadline
+        if !submitted
+            || Instant::now() >= deadline
             || wait_until_completion(&worker.ring, Some(deadline)).is_err()
         {
             // The kernel did not establish that it released this storage.
