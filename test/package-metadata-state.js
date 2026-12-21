@@ -126,8 +126,8 @@ try {
 const original = fs.readFileSync(nativeLoaderPath, 'utf8');
 const staleVersion = rootPackage.version === '0.0.0' ? '0.0.1' : '0.0.0';
 const mutated = original.replace(
-  `bindingPackageVersion !== '${rootPackage.version}'`,
-  `bindingPackageVersion !== '${staleVersion}'`
+  `__napiStripBuildMetadata(bindingPackageVersion) !== '${rootPackage.version}'`,
+  `__napiStripBuildMetadata(bindingPackageVersion) !== '${staleVersion}'`
 );
 assert.notEqual(mutated, original, 'native.js version guard mutation should apply');
 

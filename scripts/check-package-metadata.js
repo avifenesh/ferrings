@@ -128,7 +128,7 @@ for (const [name, version] of Object.entries(rootPackage.optionalDependencies)) 
 }
 
 const nativeLoaderVersions = [
-  ...nativeLoader.matchAll(/bindingPackageVersion !== '([^']+)'/g),
+  ...nativeLoader.matchAll(/bindingPackageVersion\)? !== '([^']+)'/g),
   ...nativeLoader.matchAll(/expected ([^ ]+) but got/g)
 ].map((match) => match[1]);
 assert.ok(nativeLoaderVersions.length > 0, 'native.js native package version checks not found');
