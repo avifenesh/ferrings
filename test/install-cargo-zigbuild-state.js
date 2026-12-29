@@ -33,7 +33,7 @@ const fakeCargo = `#!/usr/bin/env node
 const fs = require('node:fs');
 const stateFile = process.env.FAKE_CARGO_ZIGBUILD_STATE;
 const logFile = process.env.FAKE_CARGO_ZIGBUILD_LOG;
-const expected = process.env.CARGO_ZIGBUILD_VERSION || '0.23.0';
+const expected = process.env.CARGO_ZIGBUILD_VERSION || '0.25.1';
 const args = process.argv.slice(2);
 
 if (
@@ -70,17 +70,17 @@ const env = {
 
 const mismatch = run(['--check-only'], env);
 assert.notEqual(mismatch.status, 0);
-assert.match(mismatch.stderr, /cargo-zigbuild 0\.23\.0 is required \(found 0\.22\.0\)/);
+assert.match(mismatch.stderr, /cargo-zigbuild 0\.25\.1 is required \(found 0\.22\.0\)/);
 assert.equal(fs.existsSync(logFile), false, 'check-only should not install cargo-zigbuild');
 
 const install = run([], env);
 assert.equal(install.status, 0, install.stderr || install.stdout);
-assert.match(install.stdout, /cargo-zigbuild 0\.23\.0 is installed/);
-assert.match(fs.readFileSync(logFile, 'utf8'), /install cargo-zigbuild --locked --version 0\.23\.0 --force/);
+assert.match(install.stdout, /cargo-zigbuild 0\.25\.1 is installed/);
+assert.match(fs.readFileSync(logFile, 'utf8'), /install cargo-zigbuild --locked --version 0\.25\.1 --force/);
 
 const installed = run(['--check-only'], env);
 assert.equal(installed.status, 0, installed.stderr || installed.stdout);
-assert.match(installed.stdout, /cargo-zigbuild 0\.23\.0 is installed/);
+assert.match(installed.stdout, /cargo-zigbuild 0\.25\.1 is installed/);
 
 console.log('install cargo-zigbuild state ok');
 

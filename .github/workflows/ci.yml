@@ -215,7 +215,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/cargo-zigbuild
-          key: cargo-zigbuild-0.23.0-${{ runner.os }}-${{ runner.arch }}
+          key: cargo-zigbuild-0.25.1-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install cargo-zigbuild
         if: matrix.cross

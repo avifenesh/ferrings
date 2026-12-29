@@ -3,7 +3,7 @@
 
 const { spawnSync } = require('node:child_process');
 
-const expectedVersion = process.env.CARGO_ZIGBUILD_VERSION || '0.23.0';
+const expectedVersion = process.env.CARGO_ZIGBUILD_VERSION || '0.25.1';
 const checkOnly = process.argv.includes('--check-only');
 
 main();
